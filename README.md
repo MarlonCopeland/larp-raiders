@@ -12,9 +12,14 @@ Built to get kids off the couch and into the yard. 🌳
 - 🤖 **AI opponents** that roam, chase, and steal loot from chests
 - 👨‍👧 **Teams** (Ember vs Tide), up to 8 phones, everyone must be in the same area
 - 📷 **AR or Radar** view, plus a **Practice mode** with fake GPS for indoor testing
+- 🔊 **Sound & effects**: weapon sounds, bot alerts, hit markers, tracers, explosions, a 3D weapon
+  model, damage vignette with attacker direction
+- 🎒 **In-raid backpack**: use, equip, and drop what you find mid-raid
 - 🔒 **Kid-safe**: no accounts, chat, ads, or analytics
 
-See **[docs/SPEC.md](docs/SPEC.md)** for the full game design.
+See **[docs/SPEC.md](docs/SPEC.md)** for the full game design, and
+**[docs/HOUSE-RAID-SPEC.md](docs/HOUSE-RAID-SPEC.md)** for the planned indoor mode that places caches
+on real furniture.
 
 ## Tech
 
@@ -24,12 +29,14 @@ expo-location · Zustand · Supabase Realtime (optional multiplayer) · EAS Buil
 ```
 src/
   app/        screens (Expo Router): home, host, join, lobby, raid, debrief, stash, safety
-  ar/         AR scene + GPS↔AR anchoring
+  ar/         AR scene, GPS↔AR anchoring, weapon model, projectiles/particles
+  fx/         sound, effect events → sounds/visuals, local fire prediction
   game/       pure game logic: items, loot, map gen, combat, bots, raid simulation (unit tested)
   hooks/      location + presence
   net/        transports: local (solo) and Supabase broadcast (multiplayer)
   state/      profile (persisted stash/loadout) and live session stores
-  ui/         UI kit + radar
+  ui/         UI kit, radar, combat overlay, in-raid backpack
+scripts/      gen-sfx.py (synthesizes assets/sfx/*.wav), gen-fx-images.py (HUD/particle textures)
 ```
 
 ## Run it

@@ -14,6 +14,16 @@ export type LoadoutRefs = { weapon?: string; shield?: string; quick: string[] };
 
 type Stats = { raids: number; extractions: number; takedowns: number; bestScore: number };
 
+export type Settings = {
+  sound: boolean;
+  /** 0–1 master volume for sound effects. */
+  volume: number;
+  haptics: boolean;
+  /** Show the 3D weapon model in AR. */
+  showWeapon: boolean;
+};
+export const DEFAULT_PREFS: Settings = { sound: true, volume: 0.9, haptics: true, showWeapon: true };
+
 type ProfileState = {
   playerId: string;
   name: string;
@@ -24,6 +34,8 @@ type ProfileState = {
   practiceMode: boolean;
   practicePos: LatLon | null;
   seenSafety: boolean;
+  prefs: Settings;
+  setPrefs(p: Partial<Settings>): void;
   setName(name: string): void;
   setTeam(team: Team): void;
   setPracticeMode(on: boolean): void;
@@ -66,6 +78,7 @@ const initial = () => {
     practiceMode: false,
     practicePos: null,
     seenSafety: false,
+    prefs: DEFAULT_PREFS,
   };
 };
 
@@ -73,6 +86,7 @@ export const useProfile = create<ProfileState>()(
   persist(
     (set, get) => ({
       ...initial(),
+      setPrefs: (p) => set({ prefs: { ...DEFAULT_PREFS, ...get().prefs, ...p } }),
       setName: (name) => set({ name: name.slice(0, 16) }),
       setTeam: (team) => set({ team }),
       setPracticeMode: (practiceMode) => set({ practiceMode }),
@@ -164,7 +178,10 @@ export const useProfile = create<ProfileState>()(
 
       bankResult: (result) => {
         const { stash, stats, equipped } = get();
-        const merged = addItems(stash, [...result.returnedQuick, ...result.banked]).list;
+        // Never bank something twice (e.g. a stash item that was in the raid).
+        const owned = new Set(stash.map((x) => x.uid));
+        const fresh = result.banked.filter((b) => !owned.has(b.uid));
+        const merged = addItems(stash, [...result.returnedQuick, ...fresh]).list;
         // Put returned quick items back in their slots (they may have merged into an existing stack).
         const quick = result.returnedQuick
           .map((q) => merged.find((s) => s.uid === q.uid || (s.defId === q.defId && s.rarity === q.rarity))?.uid)
@@ -182,7 +199,7 @@ export const useProfile = create<ProfileState>()(
         });
       },
 
-      reset: () => set(initial()),
+      reset: () => set({ ...initial(), prefs: get().prefs }),
     }),
     {
       name: 'larp-raiders-profile',

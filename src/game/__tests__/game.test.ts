@@ -194,6 +194,81 @@ describe('raid flow', () => {
   });
 });
 
+describe('combat events & in-raid inventory', () => {
+  const t0 = 2_000_000;
+  const raid = () => {
+    let s = createLobby({ code: 'WXYZ', hostId: 'p1', seed: 99, center, settings: DEFAULT_SETTINGS, now: t0 });
+    s = applyIntent(s, 'p1', { type: 'join', name: 'Dad', team: 'ember', loadout, pos: { x: 0, y: 0 } }, t0);
+    return startRaid(s, t0);
+  };
+
+  it('emits a shot event with hits, then a takedown with its position', () => {
+    let s = raid();
+    const bot = s.bots[0];
+    s = applyIntent(s, 'p1', { type: 'move', pos: { x: bot.pos.x, y: bot.pos.y - 3 }, heading: 0 }, t0);
+    s = applyIntent(s, 'p1', { type: 'fire', botId: bot.id }, t0 + 600);
+    const shot = s.events.find((e) => e.kind === 'shot')!;
+    expect(shot.defId).toBe('teapot');
+    expect(shot.hits![0]).toMatchObject({ botId: bot.id, killed: false });
+    let now = t0 + 600;
+    while (s.bots.some((b) => b.id === bot.id)) {
+      now += 600;
+      s = applyIntent(s, 'p1', { type: 'fire', botId: bot.id }, now);
+    }
+    const down = s.events.find((e) => e.kind === 'takedown')!;
+    expect(down.botKind).toBe(bot.kind);
+    expect(down.to).toEqual(expect.objectContaining({ x: expect.any(Number) }));
+    // Emptying the mag triggers a reload event.
+    s.players.p1.ammo = 1;
+    s = applyIntent(s, 'p1', { type: 'fire' }, now + 2000);
+    expect(s.events.some((e) => e.kind === 'reload')).toBe(true);
+    expect(s.players.p1.reloadUntil).toBeGreaterThan(now + 2000);
+  });
+
+  it('bots spot you, wind up, then fire discrete shots', () => {
+    let s = raid();
+    s.bots = [s.bots.find((b) => b.kind !== 'bulwark' && b.kind !== 'warden') ?? s.bots[0]];
+    const bot = s.bots[0];
+    s = applyIntent(s, 'p1', { type: 'move', pos: { x: bot.pos.x, y: bot.pos.y + 1 }, heading: 180 }, t0);
+    let now = t0;
+    for (let i = 0; i < 12; i++) {
+      now += 250;
+      s = applyIntent(s, 'p1', { type: 'move', pos: { x: s.bots[0].pos.x, y: s.bots[0].pos.y + 1 }, heading: 180 }, now);
+      s = tick(s, now);
+    }
+    expect(s.events.some((e) => e.kind === 'botAlert' && e.playerId === 'p1')).toBe(true);
+    const shots = s.events.filter((e) => e.kind === 'botShot');
+    expect(shots.length).toBeGreaterThan(0);
+    expect(shots[0].amount).toBeGreaterThan(0);
+    expect(shots[0].from).toBeDefined();
+  });
+
+  it('swaps in found weapons, keeps brought gear safe, and banks only found gear', () => {
+    let s = raid();
+    s.players.p1.backpack = [
+      { uid: 'found1', defId: 'squall', rarity: 'rare', tier: 2, qty: 1 },
+      { uid: 'found2', defId: 'riot_lid', rarity: 'rare', tier: 1, qty: 1 },
+      { uid: 'found3', defId: 'golden_spork', rarity: 'epic', tier: 1, qty: 1 },
+    ];
+    s = applyIntent(s, 'p1', { type: 'equip', uid: 'found1' }, t0 + 10);
+    expect(s.players.p1.loadout.weapon!.uid).toBe('found1');
+    expect(s.players.p1.stowed.map((x) => x.uid)).toContain('w1');
+    s = applyIntent(s, 'p1', { type: 'equip', uid: 'found2' }, t0 + 20);
+    expect(s.players.p1.maxShield).toBe(60);
+    s = applyIntent(s, 'p1', { type: 'drop', uid: 'found3' }, t0 + 30);
+    expect(s.players.p1.backpack).toHaveLength(0);
+    expect(s.chests.some((c) => c.kind === 'scrap' && c.items[0].defId === 'golden_spork')).toBe(true);
+    // Brought gear can't be dropped.
+    expect(applyIntent(s, 'p1', { type: 'drop', uid: 'w1' }, t0 + 40)).toBe(s);
+
+    s.players.p1.extracted = true;
+    const banked = raidResults(s)[0].banked.map((b) => b.uid);
+    expect(banked).toEqual(expect.arrayContaining(['found1', 'found2']));
+    expect(banked).not.toContain('w1');
+    expect(banked).not.toContain('s1');
+  });
+});
+
 import { makeAnchor, predictedEnu, shouldReanchor, toAr } from '../../ar/anchor';
 
 describe('AR anchoring', () => {

@@ -178,6 +178,10 @@ Mk tier multiplies damage by `1 + 0.15·(mk-1)` and mag by `1 + 0.1·(mk-1)`.
 - Equipped: 1 weapon (+ attachments), 1 shield, 4 quick slots.
 - Backpack: 12 slots during a raid. **At risk**: lose half if downed, all if you fail to extract.
 - Stash: unlimited, persistent. Equipped gear is never lost, to keep it kid-friendly.
+- **In-raid backpack** (🎒 button on the HUD): use meds/gadgets, **equip** found weapons, shields
+  and attachments (attachments that fit move to the new weapon), **drop** items as a scrap pile for
+  a teammate, reload, and change options. Gear you brought from the stash is never at risk: if you
+  swap it out it goes to "Your gear (safe)". Found gear you equip is banked when you extract.
 - Upgrades: Mk II = 4 Rusty Gear + 1 Copper Coil; Mk III = 3 Copper Coil + 2 Glow Shard;
   Mk IV = 2 Glow Shard + 1 Ancient Battery.
 
@@ -224,6 +228,34 @@ Bot difficulty (Chill / Normal / Spicy) scales HP and damage by 0.6 / 1.0 / 1.4.
 - **Radar mode** (no camera) is always available: same game, 2D top-down view. Used when AR is
   unsupported, in bright sun, or for testing.
 - **Practice mode:** fake GPS with a D-pad, so you can test indoors or in a simulator.
+
+### 9.1 Feedback: sound, effects, and feel
+
+- **Sound** (expo-audio; clips synthesized by `scripts/gen-sfx.py`, plays even with the silent
+  switch on): a gunshot per weapon class (suppressed with a Hush Cap), dry fire, reload, hit pings,
+  hitmarker ticks, bot alert beeps (boss horn for the Warden), bot blasters, bot explosions, hurt,
+  shield hit/break, heartbeat at low HP, chest creak + rarity chimes, gadgets, beacon horn,
+  extraction fanfare, raid start/end. Other players and bots get quieter with distance.
+- **Bots fire discrete shots** (wind up 0.5 s after spotting you, then one shot per interval), so
+  every hit has a projectile, a sound, and a direction.
+- **AR:** a 3D weapon model in the lower right (per weapon class, rarity-colored, toggle in
+  Options) with recoil, muzzle flash, reload dip and idle sway; tracers for bullets, pellets,
+  launcher grenades (arcing) and Zapstaff lightning chains; red/purple bot lasers and heavy plasma
+  balls flying at you; spark bursts, white hit-flash and floating damage numbers on bots; explosion
+  + debris on takedowns; "!" over a bot when it spots someone; bots turn to face you; loot
+  fountains when chests open; heal sparkles, smoke clouds, snares and decoys.
+- **Screen:** red rim vignette on damage (stronger for bigger hits) with a red arc pointing at the
+  attacker, blue rim when your shield soaks a hit, pulsing rim + heartbeat under 30% HP, hit (✕)
+  and kill (red ✕) markers, HUD shake, muzzle glow.
+- **Controls:** hold FIRE for automatic fire at the weapon's rate; tap the ammo line to reload.
+- Effects are driven by host events (`shot`, `botShot`, `botAlert`, `reload`, `takedown`…); your
+  own shots play instantly on your phone and the host confirms hits.
+- Options (backpack → Options): sound on/off + volume, vibration, show weapon in AR.
+
+### 9.2 House Raid (future)
+
+Scanning a house and placing caches on real furniture (dining-room floor, beside the dresser,
+under the table) is specced in **[HOUSE-RAID-SPEC.md](HOUSE-RAID-SPEC.md)**.
 
 ## 10. Multiplayer protocol
 

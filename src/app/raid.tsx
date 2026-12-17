@@ -1,10 +1,11 @@
 import { ViroARSceneNavigator } from '@reactvision/react-viro';
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HEADING_ALIGNED, RaidARScene } from '../ar/RaidARScene';
+import { fireWeapon, reloadWeapon, useFxDirector } from '../fx/director';
+import { playSound } from '../fx/sound';
 import { BOT_INFO } from '../game/bots';
 import { weaponStats } from '../game/combat';
 import { bearingDeg, dist } from '../game/geo';
@@ -17,8 +18,10 @@ import { useRaidPresence } from '../hooks/useRaidPresence';
 import { useLive } from '../state/live';
 import { useProfile } from '../state/profile';
 import { useSession } from '../state/session';
+import { CombatOverlay } from '../ui/CombatOverlay';
 import { Bar, C } from '../ui/kit';
 import { Radar } from '../ui/Radar';
+import { RaidInventory } from '../ui/RaidInventory';
 
 type Toast = { seq: number; text: string; color: string; until: number };
 
@@ -37,8 +40,12 @@ export default function RaidScreen() {
   const [mode, setMode] = useState<'ar' | 'radar'>(practice ? 'radar' : 'ar');
   const [now, setNow] = useState(Date.now());
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [packOpen, setPackOpen] = useState(false);
   const seenSeq = useRef<number>(raid?.eventSeq ?? 0);
   const committed = useRef(false);
+  const holdTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  useFxDirector();
+  useEffect(() => () => stopFiring(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now() - clockOffset), 250);
@@ -55,7 +62,7 @@ export default function RaidScreen() {
     }
   }, [me, raid?.phase, commitQuick]);
 
-  // Event toasts + haptics.
+  // Event toasts (sounds and haptics come from useFxDirector).
   useEffect(() => {
     if (!raid) return;
     const fresh = raid.events.filter((e) => e.seq > seenSeq.current);
@@ -63,8 +70,9 @@ export default function RaidScreen() {
     seenSeq.current = raid.events[raid.events.length - 1].seq;
     const t = Date.now();
     const mine = (e: GameEvent) => e.playerId === myId;
+    const personal = ['item', 'drop', 'equip', 'locked'];
     const next = fresh
-      .filter((e) => e.kind !== 'item' || mine(e))
+      .filter((e) => !!e.text && (!personal.includes(e.kind) || mine(e)))
       .map<Toast>((e) => ({
         seq: e.seq,
         text: e.kind === 'loot' && mine(e) && e.items ? `🎁 ${describeLoot(e.items)}` : e.text,
@@ -78,24 +86,12 @@ export default function RaidScreen() {
                 : C.text,
         until: t + 3500,
       }));
-    if (fresh.some((e) => mine(e) && (e.kind === 'loot' || e.kind === 'extract'))) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    }
-    if (fresh.some((e) => mine(e) && e.kind === 'downed')) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-    }
     setToasts((old) => [...old.filter((o) => o.until > t), ...next].slice(-4));
   }, [raid?.eventSeq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (raid?.phase === 'ended') router.replace('/debrief');
   }, [raid?.phase]);
-
-  const hpRef = useRef(me?.hp ?? 100);
-  useEffect(() => {
-    if (me && me.hp < hpRef.current - 0.5) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    hpRef.current = me?.hp ?? 100;
-  }, [me?.hp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const arScene = useMemo(
     () => (
@@ -134,9 +130,23 @@ export default function RaidScreen() {
   const beaconDist = dist(pos, raid.beacon);
   const arrowTo = (target: { x: number; y: number }) => (bearingDeg(pos, target) - loc.heading + 360) % 360;
 
-  const fire = () => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    dispatch({ type: 'fire', botId: mode === 'ar' ? aimedBotId ?? undefined : undefined });
+  // Hold FIRE for automatic fire; fireWeapon enforces the weapon's fire rate.
+  function fireOnce() {
+    fireWeapon(mode === 'ar' ? useLive.getState().aimedBotId ?? undefined : undefined);
+  }
+  function startFiring() {
+    stopFiring();
+    fireOnce();
+    holdTimer.current = setInterval(fireOnce, 1000 / Math.min(8, stats.fireRate) + 15);
+  }
+  function stopFiring() {
+    if (holdTimer.current) clearInterval(holdTimer.current);
+    holdTimer.current = null;
+  }
+  const openPack = () => {
+    playSound('tap');
+    stopFiring();
+    setPackOpen(true);
   };
   const confirmLeave = () =>
     Alert.alert('Leave raid?', 'Your backpack loot will be lost.', [
@@ -158,6 +168,7 @@ export default function RaidScreen() {
   return (
     <View style={styles.fill}>
       {mode === 'ar' ? arScene : <View style={[StyleSheet.absoluteFill, { backgroundColor: '#07110D' }]} />}
+      <CombatOverlay hp={me.hp} maxHp={100} heading={loc.heading} downed={me.downed} />
 
       <SafeAreaView style={StyleSheet.absoluteFill} pointerEvents="box-none" edges={['top', 'bottom']}>
         {/* Top bar */}
@@ -212,7 +223,7 @@ export default function RaidScreen() {
               range={Math.max(20, raid.settings.radius * 1.1)}
               now={now}
               onTapChest={(chestId) => dispatch({ type: 'openChest', chestId })}
-              onTapBot={(botId) => dispatch({ type: 'fire', botId })}
+              onTapBot={(botId) => fireWeapon(botId)}
             />
           ) : (
             <View pointerEvents="none" style={styles.center}>
@@ -262,13 +273,22 @@ export default function RaidScreen() {
             {me.maxShield > 0 || me.shield > 0 ? (
               <Bar value={me.shield} max={Math.max(me.maxShield, me.shield)} color="#3D8BFF" label={`Shield ${Math.ceil(me.shield)}`} />
             ) : null}
-            <Text style={styles.small}>
-              {me.loadout.weapon ? itemLabel(me.loadout.weapon) : 'Fists'} · {reloading ? 'Reloading…' : `${me.ammo}/${stats.magSize}`} · {stats.range} m
-            </Text>
-            <Text style={styles.small}>🎒 {me.backpack.reduce((n, s) => n + s.qty, 0)} items</Text>
+            <Pressable onPress={() => reloadWeapon()} hitSlop={6}>
+              <Text style={styles.small}>
+                {me.loadout.weapon ? itemLabel(me.loadout.weapon) : 'Fists'} ·{' '}
+                <Text style={me.ammo <= Math.ceil(stats.magSize * 0.25) && !reloading ? { color: C.danger } : undefined}>
+                  {reloading ? 'Reloading…' : `${me.ammo}/${stats.magSize}`}
+                </Text>{' '}
+                · {stats.range} m {!reloading && me.ammo < stats.magSize ? '· tap to reload' : ''}
+              </Text>
+            </Pressable>
             <View style={styles.quickRow}>
+              <Pressable style={[styles.quick, styles.pack]} onPress={openPack} accessibilityLabel="Open backpack">
+                <Text style={{ fontSize: 22 }}>🎒</Text>
+                <Text style={styles.quickQty}>{me.backpack.length}</Text>
+              </Pressable>
               {[...me.loadout.quick, ...me.backpack.filter((b) => ['med', 'gadget'].includes(getItem(b.defId).category))]
-                .slice(0, 5)
+                .slice(0, 4)
                 .map((q) => (
                   <Pressable key={q.uid} style={styles.quick} onPress={() => dispatch({ type: 'useItem', uid: q.uid })}>
                     <Text style={{ fontSize: 22 }}>{getItem(q.defId).icon}</Text>
@@ -283,8 +303,13 @@ export default function RaidScreen() {
                 <Text style={styles.fireText}>ZAP</Text>
               </Pressable>
             )}
-            <Pressable style={[styles.fire, (me.downed || reloading) && { opacity: 0.4 }]} onPress={fire} disabled={me.downed}>
-              <Text style={styles.fireText}>FIRE</Text>
+            <Pressable
+              style={[styles.fire, (me.downed || reloading) && { opacity: 0.4 }]}
+              onPressIn={startFiring}
+              onPressOut={stopFiring}
+              disabled={me.downed}
+            >
+              <Text style={styles.fireText}>{reloading ? '…' : 'FIRE'}</Text>
             </Pressable>
           </View>
         </View>
@@ -308,6 +333,7 @@ export default function RaidScreen() {
           </View>
         )}
       </SafeAreaView>
+      <RaidInventory visible={packOpen} onClose={() => setPackOpen(false)} me={me} />
     </View>
   );
 }
@@ -333,6 +359,7 @@ const styles = StyleSheet.create({
   bottom: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 10, paddingBottom: 8 },
   quickRow: { flexDirection: 'row', gap: 6, marginTop: 4 },
   quick: { width: 44, height: 44, borderRadius: 10, backgroundColor: '#FFFFFF22', alignItems: 'center', justifyContent: 'center' },
+  pack: { backgroundColor: '#FFB52455', borderWidth: 1, borderColor: C.accent },
   quickQty: { position: 'absolute', right: 3, bottom: 1, color: '#fff', fontSize: 11, fontWeight: '900' },
   fire: { width: 96, height: 96, borderRadius: 48, backgroundColor: '#FF5A5FDD', alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: '#fff' },
   zap: { width: 70, height: 70, borderRadius: 35, backgroundColor: '#A35BFFDD', alignSelf: 'center' },

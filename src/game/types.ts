@@ -51,6 +51,10 @@ export type PlayerState = {
   score: number;
   takedowns: number;
   lastSeenAt: number;
+  /** uids of the gear this player brought from their stash (never dropped, never re-banked). */
+  brought: string[];
+  /** Brought gear swapped out mid-raid. Safe from drops; it never left the stash. */
+  stowed: ItemStack[];
 };
 
 export type Chest = {
@@ -81,18 +85,58 @@ export type Bot = {
   goal?: Vec2;
   carried: RolledItem[];
   stunnedUntil: number;
+  /** Host time of this bot's next shot (bots fire in discrete volleys). */
+  nextAttackAt: number;
 };
 
 export type Decoy = { id: string; pos: Vec2; until: number };
 
-export type GameEventKind = 'loot' | 'takedown' | 'downed' | 'reboot' | 'extract' | 'beacon' | 'zap' | 'botLoot' | 'info' | 'item';
+export type GameEventKind =
+  | 'loot'
+  | 'takedown'
+  | 'downed'
+  | 'reboot'
+  | 'extract'
+  | 'beacon'
+  | 'zap'
+  | 'botLoot'
+  | 'info'
+  | 'item'
+  | 'locked'
+  | 'drop'
+  | 'equip'
+  // Effect-only events (no toast): drive sounds, tracers, and hit effects.
+  | 'start'
+  | 'shot'
+  | 'reload'
+  | 'botShot'
+  | 'botAlert';
+
+/** One bot hit by a shot or blast. */
+export type HitInfo = { botId: string; pos: Vec2; amount: number; killed: boolean };
+
 export type GameEvent = {
   seq: number;
   at: number;
   kind: GameEventKind;
+  /** Toast text. Empty for effect-only events. */
   text: string;
   playerId?: string;
   items?: RolledItem[];
+  /** Weapon/item def id ('fists' for bare hands). */
+  defId?: string;
+  botId?: string;
+  botKind?: BotKind;
+  from?: Vec2;
+  to?: Vec2;
+  hits?: HitInfo[];
+  amount?: number;
+  /** For botShot: how much the shield soaked, and whether it broke. */
+  shieldHit?: number;
+  shieldBroke?: boolean;
+  /** For gadgets: which effect fired. */
+  effect?: string;
+  suppressed?: boolean;
 };
 
 export type RaidPhase = 'lobby' | 'live' | 'ended';
@@ -133,7 +177,11 @@ export type Intent =
   | { type: 'fire'; botId?: string }
   | { type: 'zap' }
   | { type: 'useItem'; uid: string }
-  | { type: 'reload' };
+  | { type: 'reload' }
+  /** Drop a backpack item on the ground as a scrap pile. */
+  | { type: 'drop'; uid: string }
+  /** Equip a weapon, shield, or attachment from the backpack (or stowed gear). */
+  | { type: 'equip'; uid: string };
 
 export type RaidResult = {
   playerId: string;

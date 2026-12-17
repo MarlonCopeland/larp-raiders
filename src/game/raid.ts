@@ -5,7 +5,7 @@
 import { BOT_INFO, makeBot, stepBot } from './bots';
 import { PLAYER_MAX_HP, applyDamage, damageAt, weaponStats } from './combat';
 import { LatLon, Vec2, angleDiffDeg, bearingDeg, dist, pointInRing } from './geo';
-import { getItem, itemLabel } from './items';
+import { ItemStack, getItem, isAttachment, isWeapon, itemLabel } from './items';
 import { BACKPACK_SLOTS, addItems, removeItem, splitForDowned, totalPoints } from './inventory';
 import { CHEST_INFO, SCRAP_LABEL, bestRarity } from './loot';
 import { JOIN_SLACK, generateMap, pickBotKind } from './map';
@@ -14,6 +14,7 @@ import {
   Chest,
   GameEvent,
   GameEventKind,
+  HitInfo,
   Intent,
   Loadout,
   PlayerState,
@@ -33,7 +34,7 @@ export const ZAP_CONE_DEG = 30;
 export const ZAP_DAMAGE = 10;
 export const BOT_RESPAWN_MS = 45_000;
 export const SCRAP_LIFETIME_MS = 4 * 60 * 1000;
-const MAX_EVENTS = 30;
+const MAX_EVENTS = 80;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -73,10 +74,12 @@ export function createLobby(opts: {
   };
 }
 
-function emit(s: RaidState, kind: GameEventKind, text: string, extra: Partial<GameEvent> = {}) {
+function emit(s: RaidState, kind: GameEventKind, text: string, extra: Partial<GameEvent> = {}): GameEvent {
   s.eventSeq += 1;
-  s.events.push({ seq: s.eventSeq, at: s.clock, kind, text, ...extra });
+  const ev: GameEvent = { seq: s.eventSeq, at: s.clock, kind, text, ...extra };
+  s.events.push(ev);
   if (s.events.length > MAX_EVENTS) s.events.splice(0, s.events.length - MAX_EVENTS);
+  return ev;
 }
 
 function newPlayer(id: string, name: string, team: Team, loadout: Loadout, pos: Vec2, now: number): PlayerState {
@@ -103,7 +106,26 @@ function newPlayer(id: string, name: string, team: Team, loadout: Loadout, pos: 
     score: 0,
     takedowns: 0,
     lastSeenAt: now,
+    brought: [loadout.weapon?.uid, loadout.shield?.uid, ...loadout.attachments.map((a) => a.uid)].filter((u): u is string => !!u),
+    stowed: [],
   };
+}
+
+/** A point `range` meters ahead of `pos` along a compass heading. */
+function ahead(pos: Vec2, heading: number, range: number): Vec2 {
+  const h = (heading * Math.PI) / 180;
+  return { x: pos.x + Math.sin(h) * range, y: pos.y + Math.cos(h) * range };
+}
+
+/** Put an item a player takes off somewhere sensible: brought gear is stowed (safe), found gear goes in the backpack. */
+function putAway(s: RaidState, p: PlayerState, item: ItemStack, now: number) {
+  if (p.brought.includes(item.uid)) {
+    p.stowed.push(item);
+    return;
+  }
+  const { list, overflow } = addItems(p.backpack, [item], BACKPACK_SLOTS);
+  p.backpack = list;
+  if (overflow.length) s.chests.push(scrapPile(s, p.pos, overflow, now));
 }
 
 export function startRaid(prev: RaidState, now: number): RaidState {
@@ -129,7 +151,7 @@ export function startRaid(prev: RaidState, now: number): RaidState {
     const fresh = newPlayer(p.id, p.name, p.team, p.loadout, p.pos, now);
     s.players[p.id] = { ...fresh, heading: p.heading };
   }
-  emit(s, 'info', `${s.mapName} — Threat ${s.threat}. Go loot!`);
+  emit(s, 'start', `${s.mapName} — Threat ${s.threat}. Go loot!`);
   return s;
 }
 
@@ -179,7 +201,7 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       if (chest.locked) {
         const key = me.backpack.find((b) => b.defId === 'vault_key');
         if (!key) {
-          emit(s, 'info', 'Locked! Find the Vault Key.', { playerId });
+          emit(s, 'locked', 'Locked! Find the Vault Key.', { playerId });
           return s;
         }
         me.backpack = removeItem(me.backpack, key.uid);
@@ -190,7 +212,7 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       chest.opened = true;
       chest.openedBy = playerId;
       const label = chest.kind === 'scrap' ? SCRAP_LABEL : CHEST_INFO[chest.kind].label;
-      emit(s, 'loot', `${me.name} opened a ${label}`, { playerId, items: chest.items });
+      emit(s, 'loot', `${me.name} opened a ${label}`, { playerId, items: chest.items, to: { ...chest.pos } });
       if (overflow.length) {
         // Backpack full: leave the rest behind as a scrap pile.
         s.chests.push(scrapPile(s, me.pos, overflow, now));
@@ -199,10 +221,12 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       return s;
     }
     case 'reload': {
-      if (!me) return prev;
+      if (!me || me.downed) return prev;
       const stats = weaponStats(me.loadout.weapon, me.loadout.attachments);
+      if (now < me.reloadUntil || me.ammo >= stats.magSize) return prev;
       me.reloadUntil = now + stats.reload * 1000;
       me.ammo = stats.magSize;
+      emit(s, 'reload', '', { playerId, defId: me.loadout.weapon?.defId ?? 'fists' });
       return s;
     }
     case 'fire': {
@@ -218,13 +242,22 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
           .sort((a, b) => dist(a.pos, me.pos) - dist(b.pos, me.pos))[0];
       me.lastShotAt = now;
       me.ammo -= 1;
-      if (me.ammo <= 0) {
+      const defId = me.loadout.weapon?.defId ?? 'fists';
+      const suppressed = me.loadout.attachments.some((a) => a.defId === 'hush_cap' && Object.values(me.loadout.weapon?.attachments ?? {}).includes(a.uid));
+      const shot = { playerId, defId, suppressed, from: { ...me.pos } };
+      const reloadAfter = () => {
+        if (me.ammo > 0) return;
         me.ammo = stats.magSize;
         me.reloadUntil = now + stats.reload * 1000;
+        emit(s, 'reload', '', { playerId, defId });
+      };
+      const dmg = target ? damageAt(stats, dist(target.pos, me.pos)) : 0;
+      if (!target || dmg <= 0) {
+        // A miss still makes noise and a tracer.
+        emit(s, 'shot', '', { ...shot, to: target ? { ...target.pos } : ahead(me.pos, me.heading, stats.range), hits: [] });
+        reloadAfter();
+        return s;
       }
-      if (!target) return s;
-      const dmg = damageAt(stats, dist(target.pos, me.pos));
-      if (dmg <= 0) return s;
       const victims = [target];
       if (stats.splash) victims.push(...s.bots.filter((b) => b !== target && dist(b.pos, target.pos) <= stats.splash!));
       if (stats.chain) {
@@ -235,7 +268,13 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
             .slice(0, stats.chain),
         );
       }
-      for (const v of victims) damageBot(s, v.id, v === target ? dmg : dmg * 0.6, playerId, now);
+      // Emit the shot first so the takedown toast and explosion follow it.
+      const ev = emit(s, 'shot', '', { ...shot, botId: target.id, to: { ...target.pos }, hits: [] });
+      for (const v of victims) {
+        const hit = damageBot(s, v.id, v === target ? dmg : dmg * 0.6, playerId, now);
+        if (hit) ev.hits!.push(hit);
+      }
+      reloadAfter();
       return s;
     }
     case 'zap': {
@@ -249,7 +288,7 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
         .sort((a, b) => dist(a.pos, me.pos) - dist(b.pos, me.pos))[0];
       if (!victim) return s;
       Object.assign(victim, applyDamage(victim, ZAP_DAMAGE));
-      emit(s, 'zap', `${me.name} zapped ${victim.name}!`, { playerId });
+      emit(s, 'zap', `${me.name} zapped ${victim.name}!`, { playerId, from: { ...me.pos }, to: { ...victim.pos }, amount: ZAP_DAMAGE });
       if (victim.hp <= 0) {
         me.score += 50;
         me.takedowns += 1;
@@ -264,6 +303,7 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       const stack = inQuick ?? inPack;
       if (!stack) return prev;
       const def = getItem(stack.defId);
+      const hits: HitInfo[] = [];
       if (def.category === 'med') {
         if (def.heal) me.hp = Math.min(PLAYER_MAX_HP, me.hp + def.heal);
         if (def.shield) me.shield = Math.min(Math.max(me.maxShield, 40), me.shield + def.shield);
@@ -271,7 +311,11 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
         const near = s.bots
           .filter((b) => dist(b.pos, me.pos) <= (def.radius ?? 15))
           .sort((a, b) => dist(a.pos, me.pos) - dist(b.pos, me.pos));
-        if (def.effect === 'blast') near.forEach((b) => damageBot(s, b.id, def.power, playerId, now));
+        if (def.effect === 'blast')
+          near.forEach((b) => {
+            const hit = damageBot(s, b.id, def.power, playerId, now);
+            if (hit) hits.push(hit);
+          });
         if (def.effect === 'snare' && near[0]) {
           const bot = s.bots.find((b) => b.id === near[0].id);
           if (bot) bot.stunnedUntil = now + def.power * 1000;
@@ -283,7 +327,76 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       }
       if (inQuick) me.loadout.quick = removeItem(me.loadout.quick, stack.uid);
       else me.backpack = removeItem(me.backpack, stack.uid);
-      emit(s, 'item', `${me.name} used ${def.name}`, { playerId });
+      emit(s, 'item', `${me.name} used ${def.name}`, {
+        playerId,
+        defId: def.id,
+        effect: def.category === 'gadget' ? def.effect : 'heal',
+        from: { ...me.pos },
+        to: hits[0]?.pos ?? ahead(me.pos, me.heading, 4),
+        hits,
+      });
+      return s;
+    }
+    case 'drop': {
+      if (!me || s.phase !== 'live' || me.downed || me.extracted) return prev;
+      const stack = me.backpack.find((b) => b.uid === intent.uid);
+      if (!stack) return prev;
+      me.backpack = removeItem(me.backpack, stack.uid, stack.qty);
+      const { uid: _u, ...rolled } = stack;
+      s.chests.push(scrapPile(s, me.pos, [rolled], now));
+      emit(s, 'drop', `Dropped ${itemLabel(stack)}`, { playerId, defId: stack.defId });
+      return s;
+    }
+    case 'equip': {
+      if (!me || s.phase !== 'live' || me.downed || me.extracted) return prev;
+      const fromPack = me.backpack.find((b) => b.uid === intent.uid);
+      const fromStow = me.stowed.find((b) => b.uid === intent.uid);
+      const item = fromPack ?? fromStow;
+      if (!item) return prev;
+      const def = getItem(item.defId);
+      const take = () => {
+        if (fromPack) me.backpack = me.backpack.filter((b) => b.uid !== item.uid);
+        else me.stowed = me.stowed.filter((b) => b.uid !== item.uid);
+      };
+      if (isWeapon(def)) {
+        take();
+        const old = me.loadout.weapon;
+        // Attachments that fit move over to the new weapon.
+        const carried: NonNullable<ItemStack['attachments']> = {};
+        for (const [slot, attUid] of Object.entries(old?.attachments ?? {}) as [keyof typeof carried, string][]) {
+          if (def.slots.includes(slot)) carried[slot] = attUid;
+        }
+        const next: ItemStack = { ...item, attachments: { ...carried, ...(item.attachments ?? {}) } };
+        if (old) putAway(s, me, { ...old, attachments: {} }, now);
+        me.loadout.weapon = next;
+        const stats = weaponStats(next, me.loadout.attachments);
+        me.ammo = stats.magSize;
+        me.reloadUntil = now + stats.reload * 1000;
+      } else if (def.category === 'shield') {
+        take();
+        if (me.loadout.shield) putAway(s, me, me.loadout.shield, now);
+        me.loadout.shield = item;
+        me.maxShield = def.shield;
+        me.shield = Math.min(me.shield, def.shield);
+      } else if (isAttachment(def)) {
+        const weapon = me.loadout.weapon;
+        if (!weapon) return prev;
+        const wdef = getItem(weapon.defId);
+        if (!isWeapon(wdef) || !wdef.slots.includes(def.slot)) return prev;
+        take();
+        const oldUid = weapon.attachments?.[def.slot];
+        const oldAtt = me.loadout.attachments.find((a) => a.uid === oldUid);
+        if (oldAtt) {
+          me.loadout.attachments = me.loadout.attachments.filter((a) => a.uid !== oldAtt.uid);
+          putAway(s, me, oldAtt, now);
+        }
+        me.loadout.attachments.push(item);
+        weapon.attachments = { ...(weapon.attachments ?? {}), [def.slot]: item.uid };
+        me.ammo = Math.min(me.ammo, weaponStats(weapon, me.loadout.attachments).magSize);
+      } else {
+        return prev;
+      }
+      emit(s, 'equip', `Equipped ${itemLabel(item)}`, { playerId, defId: item.defId });
       return s;
     }
   }
@@ -302,11 +415,12 @@ function scrapPile(s: RaidState, pos: Vec2, items: Chest['items'], now: number):
   };
 }
 
-function damageBot(s: RaidState, botId: string, amount: number, byPlayerId: string, now: number) {
+function damageBot(s: RaidState, botId: string, amount: number, byPlayerId: string, now: number): HitInfo | null {
   const bot = s.bots.find((b) => b.id === botId);
-  if (!bot) return;
+  if (!bot) return null;
   bot.hp = Math.max(0, bot.hp - amount);
-  if (bot.hp > 0) return;
+  const hit: HitInfo = { botId, pos: { ...bot.pos }, amount: Math.round(amount), killed: bot.hp <= 0 };
+  if (bot.hp > 0) return hit;
   s.bots = s.bots.filter((b) => b.id !== botId);
   const p = s.players[byPlayerId];
   const info = BOT_INFO[bot.kind];
@@ -314,8 +428,14 @@ function damageBot(s: RaidState, botId: string, amount: number, byPlayerId: stri
     p.score += info.points;
     p.takedowns += 1;
   }
-  emit(s, 'takedown', `${p?.name ?? 'Someone'} took down a ${info.label}!`, { playerId: byPlayerId });
+  emit(s, 'takedown', `${p?.name ?? 'Someone'} took down a ${info.label}!`, {
+    playerId: byPlayerId,
+    botId,
+    botKind: bot.kind,
+    to: { ...bot.pos },
+  });
   if (bot.carried.length) s.chests.push(scrapPile(s, bot.pos, bot.carried, now));
+  return hit;
 }
 
 function downPlayer(s: RaidState, p: PlayerState, now: number) {
@@ -326,7 +446,7 @@ function downPlayer(s: RaidState, p: PlayerState, now: number) {
   const { kept, dropped } = splitForDowned(p.backpack);
   p.backpack = kept;
   if (dropped.length) s.chests.push(scrapPile(s, p.pos, dropped.map(({ uid: _u, ...r }) => r), now));
-  emit(s, 'downed', `${p.name} is down! Walk back to camp to reboot.`, { playerId: p.id });
+  emit(s, 'downed', `${p.name} is down! Walk back to camp to reboot.`, { playerId: p.id, to: { ...p.pos } });
 }
 
 /** Advance the simulation by real time. Call ~4–10×/s on the host. */
@@ -354,10 +474,24 @@ export function tick(prev: RaidState, now: number): RaidState {
   };
   s.bots = s.bots.map((b) => {
     const r = stepBot(b, world, dt, now, rng);
+    if (r.bot.targetId && r.bot.targetId !== b.targetId) {
+      emit(s, 'botAlert', '', { botId: b.id, botKind: b.kind, playerId: r.bot.targetId, from: { ...r.bot.pos } });
+    }
     for (const hit of r.hits) {
       const p = s.players[hit.playerId];
       if (!p || p.downed) continue;
+      const before = p.shield;
       Object.assign(p, applyDamage(p, hit.amount));
+      emit(s, 'botShot', '', {
+        botId: b.id,
+        botKind: b.kind,
+        playerId: p.id,
+        from: { ...r.bot.pos },
+        to: { ...p.pos },
+        amount: Math.round(hit.amount),
+        shieldHit: Math.round(before - p.shield),
+        shieldBroke: before > 0 && p.shield <= 0,
+      });
       if (p.hp <= 0) downPlayer(s, p, now);
     }
     if (r.lootedChestId) {
@@ -414,12 +548,24 @@ export function raidResults(s: RaidState): RaidResult[] {
       name: p.name,
       team: p.team,
       extracted: p.extracted,
-      banked: p.extracted ? p.backpack : [],
+      banked: p.extracted ? [...p.backpack, ...foundGear(p)] : [],
       returnedQuick: p.loadout.quick,
       score: p.score,
       takedowns: p.takedowns,
     }))
     .sort((a, b) => b.score - a.score);
+}
+
+/** Gear found and equipped during the raid (brought gear never left the stash, so it isn't banked again). */
+function foundGear(p: PlayerState): ItemStack[] {
+  const gear = [p.loadout.weapon, p.loadout.shield, ...p.loadout.attachments].filter(
+    (x): x is ItemStack => !!x && !p.brought.includes(x.uid),
+  );
+  return gear.map((g) => {
+    if (!g.attachments) return g;
+    const kept = Object.fromEntries(Object.entries(g.attachments).filter(([, u]) => !p.brought.includes(u!)));
+    return { ...g, attachments: kept };
+  });
 }
 
 export function teamScores(s: RaidState): Record<Team, number> {

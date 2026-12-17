@@ -4,18 +4,30 @@ import { Bot, BotKind, Chest, DIFFICULTY_MULT, Decoy, Difficulty, PlayerState } 
 
 export const BOT_INFO: Record<
   BotKind,
-  { label: string; hp: number; speed: number; dps: number; reach: number; aggro: number; color: string; points: number; blurb: string }
+  {
+    label: string;
+    hp: number;
+    speed: number;
+    dps: number;
+    /** Seconds between shots. Damage per shot = dps × interval. */
+    interval: number;
+    reach: number;
+    aggro: number;
+    color: string;
+    points: number;
+    blurb: string;
+  }
 > = {
-  gnat: { label: 'Gnat', hp: 30, speed: 1.4, dps: 4, reach: 3, aggro: 12, color: '#E8E84A', points: 25, blurb: 'Tiny, fast, annoying.' },
-  skitter: { label: 'Skitter', hp: 45, speed: 1.2, dps: 3, reach: 3, aggro: 6, color: '#58D68D', points: 25, blurb: 'Loot goblin. Steals from chests.' },
-  hopper: { label: 'Hopper', hp: 60, speed: 1.0, dps: 8, reach: 4, aggro: 10, color: '#F5A623', points: 25, blurb: 'Pounces when you get close.' },
-  bulwark: { label: 'Bulwark', hp: 140, speed: 0.6, dps: 10, reach: 5, aggro: 10, color: '#C0392B', points: 25, blurb: 'Guards the Core. Very tanky.' },
-  warden: { label: 'Warden', hp: 300, speed: 0.7, dps: 14, reach: 6, aggro: 15, color: '#8E44AD', points: 200, blurb: 'The boss. Run!' },
+  gnat: { label: 'Gnat', interval: 0.8, hp: 30, speed: 1.4, dps: 4, reach: 3, aggro: 12, color: '#E8E84A', points: 25, blurb: 'Tiny, fast, annoying.' },
+  skitter: { label: 'Skitter', interval: 1.0, hp: 45, speed: 1.2, dps: 3, reach: 3, aggro: 6, color: '#58D68D', points: 25, blurb: 'Loot goblin. Steals from chests.' },
+  hopper: { label: 'Hopper', interval: 1.4, hp: 60, speed: 1.0, dps: 8, reach: 4, aggro: 10, color: '#F5A623', points: 25, blurb: 'Pounces when you get close.' },
+  bulwark: { label: 'Bulwark', interval: 1.6, hp: 140, speed: 0.6, dps: 10, reach: 5, aggro: 10, color: '#C0392B', points: 25, blurb: 'Guards the Core. Very tanky.' },
+  warden: { label: 'Warden', interval: 1.1, hp: 300, speed: 0.7, dps: 14, reach: 6, aggro: 15, color: '#8E44AD', points: 200, blurb: 'The boss. Run!' },
 };
 
 export function makeBot(id: string, kind: BotKind, pos: Vec2, difficulty: Difficulty): Bot {
   const hp = Math.round(BOT_INFO[kind].hp * DIFFICULTY_MULT[difficulty]);
-  return { id, kind, pos, home: { ...pos }, hp, maxHp: hp, mode: 'wander', carried: [], stunnedUntil: 0 };
+  return { id, kind, pos, home: { ...pos }, hp, maxHp: hp, mode: 'wander', carried: [], stunnedUntil: 0, nextAttackAt: 0 };
 }
 
 export type BotWorld = {
@@ -74,7 +86,14 @@ export function stepBot(input: Bot, world: BotWorld, dt: number, now: number, rn
     const d = dist(target.pos, bot.pos);
     if (d <= info.reach) {
       bot.mode = 'attack';
-      hits.push({ playerId: target.id, amount: info.dps * DIFFICULTY_MULT[world.difficulty] * dt });
+      const gapMs = info.interval * 1000;
+      if (!bot.nextAttackAt || bot.nextAttackAt < now - gapMs) {
+        // Just came into range: wind up first so the player hears the alert and can react.
+        bot.nextAttackAt = now + 500;
+      } else if (now >= bot.nextAttackAt) {
+        hits.push({ playerId: target.id, amount: info.dps * info.interval * DIFFICULTY_MULT[world.difficulty] });
+        bot.nextAttackAt = now + gapMs;
+      }
       // Hoppers pounce: small lunge toward the player.
       if (bot.kind === 'hopper') bot.pos = keepInside(moveToward(bot.pos, target.pos, step * 0.5));
     } else {
