@@ -216,7 +216,7 @@ export const useProfile = create<ProfileState>()(
         const def = getItem(item.defId);
         if (def.category === 'weapon') set({ equipped: { ...equipped, weapon: itemUid } });
         else if (def.category === 'shield') set({ equipped: { ...equipped, shield: itemUid } });
-        else if ((def.category === 'med' || def.category === 'gadget') && !equipped.quick.includes(itemUid)) {
+        else if ((def.category === 'med' || def.category === 'gadget' || def.category === 'trap') && !equipped.quick.includes(itemUid)) {
           if (equipped.quick.length >= QUICK_SLOTS) return;
           set({ equipped: { ...equipped, quick: [...equipped.quick, itemUid] } });
         }
