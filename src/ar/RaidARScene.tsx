@@ -33,6 +33,7 @@ import { runFrame, setCamera } from './camera';
 import { FxLayer } from './FxLayer';
 import { MarkerAlign } from './MarkerAlign';
 import './materials';
+import { prewarmMaterials } from './materialPrewarm';
 import { BotModel, BotView } from './models/Bots';
 import { BossModel } from './models/Bosses';
 import { ChestModel } from './models/Chest';
@@ -55,6 +56,8 @@ const CAP = { chests: 24, bots: 18, traps: 16, powerUps: 10, hazards: 8, emergen
 const REVIVE_RANGE = 3;
 /** Name-tag colors for free-for-all crews. */
 const CREW_COLORS = ['#FFB524', '#36E2F4', '#B98CFF', '#3EE08F', '#FF7A2F', '#FF3DA6', '#3D8BFF', '#FFE14D'];
+// Register every material reachable from static data before any node mounts (Android race).
+prewarmMaterials(CREW_COLORS);
 
 export function crewColorOf(raid: RaidState, crew: string): string {
   if (crew === 'ember') return T.ember;
@@ -66,17 +69,22 @@ export function crewColorOf(raid: RaidState, crew: string): string {
 
 /** Only move the placement when the room frame really changed (sightings arrive ~7×/s). */
 function useStableFrame(): RoomFrame | null {
-  const frame = useRoomFrame((s) => s.frame);
-  const [used, setUsed] = useState<RoomFrame | null>(frame);
+  // Subscribe outside React so the raw frame (re-fit ~7×/s) never re-renders the scene;
+  // only a real move (>2 cm / >0.5°) updates state.
+  const [used, setUsed] = useState<RoomFrame | null>(() => useRoomFrame.getState().frame);
   useEffect(() => {
-    if (!frame) return setUsed(null);
-    setUsed((old) => {
-      if (!old) return frame;
-      const d = Math.hypot(frame.origin[0] - old.origin[0], frame.origin[1] - old.origin[1], frame.origin[2] - old.origin[2]);
-      const yaw = Math.abs(((frame.yawDeg - old.yawDeg + 540) % 360) - 180);
-      return d > 0.02 || yaw > 0.5 ? frame : old;
+    const apply = (frame: RoomFrame | null) =>
+      setUsed((old) => {
+        if (!frame || !old) return frame;
+        const d = Math.hypot(frame.origin[0] - old.origin[0], frame.origin[1] - old.origin[1], frame.origin[2] - old.origin[2]);
+        const yaw = Math.abs(((frame.yawDeg - old.yawDeg + 540) % 360) - 180);
+        return d > 0.02 || yaw > 0.5 ? frame : old;
+      });
+    apply(useRoomFrame.getState().frame);
+    return useRoomFrame.subscribe((s, prev) => {
+      if (s.frame !== prev.frame) apply(s.frame);
     });
-  }, [frame]);
+  }, []);
   return used;
 }
 

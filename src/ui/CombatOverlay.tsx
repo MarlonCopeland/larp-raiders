@@ -8,7 +8,7 @@
  *
  * Props are unchanged from v1; everything new is read from the fx / session / live stores.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, Image, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { playSound } from '../fx/sound';
 import { useFx } from '../fx/store';
@@ -153,6 +153,20 @@ export function CombatOverlay({ hp, maxHp, heading, downed }: { hp: number; maxH
   const stat = usePulse(ambient.inStatic, 0.1, 0.45, 260);
   const buffRim = usePulse(!!ambient.buff, 0.25, 0.6, 1400);
 
+  // Derived animated nodes: build once (all inputs are stable Animated.Values), not every render.
+  const derived = useMemo(
+    () => ({
+      stormTint: Animated.multiply(storm, 0.18),
+      zoneTint: Animated.multiply(zoneHurt, 0.4),
+      shieldTint: Animated.multiply(shield, 0.35),
+      warnEdge: Animated.multiply(warnOn, 0.5),
+      hitScale: hit.interpolate({ inputRange: [0, 1], outputRange: [1.4, 1] }),
+      critScale: crit.interpolate({ inputRange: [0, 1], outputRange: [1.8, 1.1] }),
+      killScale: kill.interpolate({ inputRange: [0, 1], outputRange: [2, 1.2] }),
+    }),
+    [storm, zoneHurt, shield, warnOn, hit, crit, kill],
+  );
+
   const arcSize = Math.min(width, height) * 0.95;
   const arcAngle = hurtBearing == null ? 0 : hurtBearing - heading;
 
@@ -162,20 +176,20 @@ export function CombatOverlay({ hp, maxHp, heading, downed }: { hp: number; maxH
       <Animated.View style={[styles.muzzle, { opacity: muzzle }]} />
       {/* Persistent states */}
       <Animated.View style={[StyleSheet.absoluteFill, styles.rim, { borderColor: '#C23BFFCC', borderWidth: 18, opacity: storm }]} />
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#5A1A8A', opacity: Animated.multiply(storm, 0.18) }]} />
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#5A1A8A', opacity: derived.stormTint }]} />
       <Animated.View style={[StyleSheet.absoluteFill, styles.rim, { borderColor: '#36E2F4', borderWidth: 6, opacity: stat }]} />
       {ambient.buff ? <Animated.View style={[StyleSheet.absoluteFill, styles.rim, { borderColor: ambient.buff, borderWidth: 8, opacity: buffRim }]} /> : null}
       {/* Damage */}
       <Animated.Image source={VIGNETTE} resizeMode="stretch" style={[StyleSheet.absoluteFill, { opacity: pulse, width, height }]} />
       <Animated.Image source={VIGNETTE} resizeMode="stretch" style={[StyleSheet.absoluteFill, { opacity: hurt, width, height }]} />
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#B03BFF', opacity: Animated.multiply(zoneHurt, 0.4) }]} />
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#B03BFF', opacity: derived.zoneTint }]} />
       <Animated.View style={[StyleSheet.absoluteFill, styles.rim, { borderColor: '#C23BFF', borderWidth: 22, opacity: zoneHurt }]} />
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#3D8BFF', opacity: Animated.multiply(shield, 0.35) }]} />
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#3D8BFF', opacity: derived.shieldTint }]} />
       <Animated.View style={[StyleSheet.absoluteFill, styles.shieldRim, { opacity: shield }]} />
       {/* Incoming attack warning: pulsing edges in the threat color. */}
       <Animated.View style={[StyleSheet.absoluteFill, styles.rim, { borderColor: warnColor, borderWidth: 14, opacity: warnOn }]} />
-      <Animated.View style={[styles.edgeTop, { backgroundColor: warnColor, opacity: Animated.multiply(warnOn, 0.5) }]} />
-      <Animated.View style={[styles.edgeBottom, { backgroundColor: warnColor, opacity: Animated.multiply(warnOn, 0.5) }]} />
+      <Animated.View style={[styles.edgeTop, { backgroundColor: warnColor, opacity: derived.warnEdge }]} />
+      <Animated.View style={[styles.edgeBottom, { backgroundColor: warnColor, opacity: derived.warnEdge }]} />
       {/* Full-screen flash */}
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: flash?.color ?? '#FFFFFF', opacity: screen }]} />
       <Animated.View
@@ -193,16 +207,16 @@ export function CombatOverlay({ hp, maxHp, heading, downed }: { hp: number; maxH
       </Animated.View>
       {/* Hit, crit and kill markers around the crosshair. */}
       <View style={[StyleSheet.absoluteFill, styles.center]}>
-        <Animated.Text style={[styles.marker, { opacity: hit, transform: [{ scale: hit.interpolate({ inputRange: [0, 1], outputRange: [1.4, 1] }) }] }]}>
+        <Animated.Text style={[styles.marker, { opacity: hit, transform: [{ scale: derived.hitScale }] }]}>
           ✕
         </Animated.Text>
         <Animated.Text
-          style={[styles.marker, styles.crit, { opacity: crit, transform: [{ scale: crit.interpolate({ inputRange: [0, 1], outputRange: [1.8, 1.1] }) }, { rotate: '45deg' }] }]}
+          style={[styles.marker, styles.crit, { opacity: crit, transform: [{ scale: derived.critScale }, { rotate: '45deg' }] }]}
         >
           ✕
         </Animated.Text>
         <Animated.Text
-          style={[styles.marker, styles.kill, { opacity: kill, transform: [{ scale: kill.interpolate({ inputRange: [0, 1], outputRange: [2, 1.2] }) }] }]}
+          style={[styles.marker, styles.kill, { opacity: kill, transform: [{ scale: derived.killScale }] }]}
         >
           ✕
         </Animated.Text>

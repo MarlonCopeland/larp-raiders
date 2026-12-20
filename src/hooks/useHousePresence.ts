@@ -35,7 +35,19 @@ export function useHousePresence(enabled: boolean): HousePresence {
       const p = arToRoom(frame, cam.pos);
       const pos = { x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 };
       const heading = Math.round(roomHeadingDeg(frame, cam.fwd));
-      useLive.getState().set({ myEnu: pos, heading, accuracy: HOUSE_ACCURACY });
+      // Only touch the store on a real change: every new myEnu object re-renders its subscribers.
+      const live = useLive.getState();
+      const prev = live.myEnu;
+      if (
+        !prev ||
+        Math.abs(prev.x - pos.x) > 0.015 ||
+        Math.abs(prev.y - pos.y) > 0.015 ||
+        live.heading == null ||
+        Math.abs(((heading - live.heading + 540) % 360) - 180) >= 1 ||
+        live.accuracy !== HOUSE_ACCURACY
+      ) {
+        live.set({ myEnu: pos, heading, accuracy: HOUSE_ACCURACY });
+      }
       const now = Date.now();
       const l = last.current;
       const moved = isNaN(l.x) || Math.hypot(pos.x - l.x, pos.y - l.y) > 0.15 || Math.abs(((heading - l.h + 540) % 360) - 180) > 5;

@@ -12,12 +12,16 @@ import {
   ViroSphere,
   ViroText,
 } from '@reactvision/react-viro';
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { Burst, FloatText, FxPoint, Tracer, useFx } from '../fx/store';
 import { Vec3 } from './anchor';
 import { addScaled, cam, lerp3, lookRotation, muzzleWorld, onFrame } from './camera';
 import { glow } from './materials';
+import { MIN_SCALE } from './nativeSync';
 import { Placement } from './placement';
+
+/** Minimum ms between native position writes for a flying projectile (~30 Hz). */
+const PROJECTILE_SEND_MS = 33;
 
 const SPARK = require('../../assets/fx/spark.png');
 const PUFF = require('../../assets/fx/particle.png');
@@ -58,7 +62,7 @@ export function FxLayer({ pl }: { pl: Placement }) {
   );
 }
 
-function Projectile({ pl, t }: { pl: Placement; t: Tracer }) {
+const Projectile = memo(function Projectile({ pl, t }: { pl: Placement; t: Tracer }) {
   const ref = useRef<any>(null);
   const path = useMemo(() => {
     const from = resolve(pl, t.from);
@@ -68,21 +72,25 @@ function Projectile({ pl, t }: { pl: Placement; t: Tracer }) {
     return { from, to, rot: lookRotation(dir), lob };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(
-    () =>
-      onFrame((_dt, now) => {
-        if (!ref.current) return;
-        const k = (now - t.born) / t.dur;
-        if (k >= 1) {
-          ViroGameLoopUtils.setScale(ref, [0, 0, 0]);
-          return;
-        }
-        const p = lerp3(path.from, path.to, Math.max(0, k));
-        p[1] += path.lob * 4 * k * (1 - k);
-        ViroGameLoopUtils.setPosition(ref, p);
-      }),
-    [], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+  useEffect(() => {
+    // ~30 Hz native writes; hide once on arrival instead of every frame after.
+    let lastSent = 0;
+    let hidden = false;
+    return onFrame((_dt, now) => {
+      if (!ref.current || hidden) return;
+      const k = (now - t.born) / t.dur;
+      if (k >= 1) {
+        hidden = true;
+        ViroGameLoopUtils.setScale(ref, [MIN_SCALE, MIN_SCALE, MIN_SCALE]);
+        return;
+      }
+      if (now - lastSent < PROJECTILE_SEND_MS || k <= 0) return;
+      lastSent = now;
+      const p = lerp3(path.from, path.to, k);
+      p[1] += path.lob * 4 * k * (1 - k);
+      ViroGameLoopUtils.setPosition(ref, p);
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mat = glow(t.color);
   const soft = glow(t.color, 0.45);
@@ -124,10 +132,10 @@ function Projectile({ pl, t }: { pl: Placement; t: Tracer }) {
       )}
     </ViroNode>
   );
-}
+});
 
 /** A jagged lightning bolt between two points, shown briefly. */
-function Arc({ pl, t }: { pl: Placement; t: Tracer }) {
+const Arc = memo(function Arc({ pl, t }: { pl: Placement; t: Tracer }) {
   const points = useMemo(() => {
     const from = resolve(pl, t.from);
     const to = resolve(pl, t.to);
@@ -147,10 +155,10 @@ function Arc({ pl, t }: { pl: Placement; t: Tracer }) {
       <ViroPolyline position={[0, 0, 0]} points={points} thickness={0.07} materials={[glow(t.color, 0.35)]} />
     </>
   );
-}
+});
 
 /** A boss beam: a thick bar of light from → to that flashes and fades. */
-function Beam({ pl, t }: { pl: Placement; t: Tracer }) {
+const Beam = memo(function Beam({ pl, t }: { pl: Placement; t: Tracer }) {
   const geo = useMemo(() => {
     const from = resolve(pl, t.from);
     const to = resolve(pl, t.to);
@@ -165,7 +173,7 @@ function Beam({ pl, t }: { pl: Placement; t: Tracer }) {
       <ViroBox width={1.1} height={1.1} length={geo.len} materials={[glow(t.color, 0.18)]} />
     </ViroNode>
   );
-}
+});
 
 type BurstSpec = {
   image: any;
@@ -202,7 +210,7 @@ const SPECS: Record<Burst['kind'], BurstSpec> = {
   beam: { image: SPARK, size: 0.12, count: 50, life: [600, 1200], impulse: 0.4, gravity: 0, rise: 3, streamMs: 500, flash: 0.4 },
 };
 
-function BurstFx({ pl, b }: { pl: Placement; b: Burst }) {
+const BurstFx = memo(function BurstFx({ pl, b }: { pl: Placement; b: Burst }) {
   const pos = useMemo(
     () => (b.at === 'me' ? addScaled(addScaled(cam.pos, cam.fwd, 0.6), cam.up, -0.1) : resolve(pl, b.at)),
     [], // eslint-disable-line react-hooks/exhaustive-deps
@@ -261,9 +269,9 @@ function BurstFx({ pl, b }: { pl: Placement; b: Burst }) {
       />
     </ViroNode>
   );
-}
+});
 
-function DamageText({ pl, t }: { pl: Placement; t: FloatText }) {
+const DamageText = memo(function DamageText({ pl, t }: { pl: Placement; t: FloatText }) {
   const pos = useMemo(() => resolve(pl, t.at), []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <ViroText
@@ -277,4 +285,4 @@ function DamageText({ pl, t }: { pl: Placement; t: FloatText }) {
       animation={{ name: t.big ? 'fxFloatUpBig' : 'fxFloatUp', run: true, loop: false }}
     />
   );
-}
+});

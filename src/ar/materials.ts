@@ -5,7 +5,8 @@
  *  - ring(hex, a)       additive soft ring decal (ground rings, pulses)
  *  - skin(tex, hex)     lit textured surface tinted by a color (bot bodies, bosses, props)
  *  - named textured materials below ('m_*') for fixed props.
- * Every helper registers on first use and returns the material name.
+ * Every helper registers on first use and returns the material name (fallback: the raid scene
+ * pre-registers everything reachable from static data, see materialPrewarm.ts).
  * Materials with bloomThreshold < 1 glow when the navigator has bloomEnabled.
  */
 import { ViroMaterials } from '@reactvision/react-viro';
@@ -28,12 +29,29 @@ export const TEX = {
 export type TexName = keyof typeof TEX;
 
 const made = new Set<string>();
+/** While prewarming, definitions are collected here and sent to native in one call. */
+let batch: Record<string, unknown> | null = null;
 function register(name: string, def: () => Record<string, unknown>): string {
   if (!made.has(name)) {
     made.add(name);
-    ViroMaterials.createMaterials({ [name]: def() } as any);
+    if (batch) batch[name] = def();
+    else ViroMaterials.createMaterials({ [name]: def() } as any);
   }
   return name;
+}
+
+/** Runs `fn` (which calls the helpers below) and registers everything it asked for in one native call. */
+export function registerBatch(fn: () => void): number {
+  const b: Record<string, unknown> = {};
+  batch = b;
+  try {
+    fn();
+  } finally {
+    batch = null;
+  }
+  const n = Object.keys(b).length;
+  if (n) ViroMaterials.createMaterials(b as any);
+  return n;
 }
 
 export function rgba(hex: string, alpha = 1): string {

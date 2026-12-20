@@ -50,6 +50,9 @@ export function faceCam(pos: Vec3): number {
   return (Math.atan2(cam.pos[0] - pos[0], cam.pos[2] - pos[2]) * 180) / Math.PI;
 }
 
+/** Minimum ms between per-frame native position writes for gliding nodes (~30 Hz). */
+export const GLIDE_SEND_MS = 33;
+
 /**
  * Smoothly glide a node toward `target` every frame (host snapshots arrive ~2×/s).
  * Returns the ref to put on the node and the initial position to pass as its `position`
@@ -61,22 +64,35 @@ export function useGlide(target: Vec3, snap = 5, rate = 7) {
   const cur = useRef<Vec3>([...target] as Vec3);
   const tgt = useRef<Vec3>(target);
   tgt.current = target;
-  useEffect(
-    () =>
-      onFrame((dt) => {
-        const c = cur.current;
-        const t = tgt.current;
-        const dx = t[0] - c[0];
-        const dy = t[1] - c[1];
-        const dz = t[2] - c[2];
-        const d = Math.hypot(dx, dy, dz);
-        if (d < 0.003) return;
-        const k = d > snap ? 1 : 1 - Math.exp(-Math.min(0.1, dt) * rate);
-        cur.current = [c[0] + dx * k, c[1] + dy * k, c[2] + dz * k];
+  useEffect(() => {
+    // The smoothing runs every frame in JS; the native write is capped at ~30 Hz
+    // (each write is a bridge command), with a final flush when the glide settles.
+    let sent: Vec3 = cur.current;
+    let lastSent = 0;
+    return onFrame((dt, now) => {
+      const c = cur.current;
+      const t = tgt.current;
+      const dx = t[0] - c[0];
+      const dy = t[1] - c[1];
+      const dz = t[2] - c[2];
+      const d = Math.hypot(dx, dy, dz);
+      if (d < 0.003) {
+        if (sent !== c) {
+          sent = c;
+          lastSent = now;
+          ViroGameLoopUtils.setPosition(ref, c);
+        }
+        return;
+      }
+      const k = d > snap ? 1 : 1 - Math.exp(-Math.min(0.1, dt) * rate);
+      cur.current = [c[0] + dx * k, c[1] + dy * k, c[2] + dz * k];
+      if (k === 1 || now - lastSent >= GLIDE_SEND_MS) {
+        sent = cur.current;
+        lastSent = now;
         ViroGameLoopUtils.setPosition(ref, cur.current);
-      }),
-    [], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+      }
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return { ref, initial };
 }
 

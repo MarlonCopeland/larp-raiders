@@ -109,8 +109,34 @@ type FxState = {
 let nextId = 1;
 const TEXT_MS = 1000;
 const SPAWN_KEEP_MS = 4000;
+/** botFlash / botAlert / trapPulse entries untouched this long are dropped (well past any flash/alert animation). */
+const MAP_KEEP_MS = 10000;
+/** botId → Date.now() of its last flash (botFlash holds a sequence number, not a time). */
+const flashTouched = new Map<string, number>();
 
-const later = (delayMs: number | undefined, fn: () => void) => (delayMs && delayMs > 0 ? setTimeout(fn, delayMs) : fn());
+/** Pending delayed effects, cleared by resetFx so nothing from the last raid fires into the next. */
+const pending = new Set<ReturnType<typeof setTimeout>>();
+const later = (delayMs: number | undefined, fn: () => void) => {
+  if (!(delayMs && delayMs > 0)) return fn();
+  const id = setTimeout(() => {
+    pending.delete(id);
+    fn();
+  }, delayMs);
+  pending.add(id);
+};
+
+/** Copy of `m` without the keys whose time (from `at`) is older than `keepMs`, or null if none are. */
+function dropOld<V>(m: Record<string, V>, at: (k: string, v: V) => number | undefined, now: number, keepMs: number): Record<string, V> | null {
+  let out: Record<string, V> | null = null;
+  for (const k in m) {
+    const t = at(k, m[k]);
+    if (t === undefined || now - t > keepMs) {
+      out ??= { ...m };
+      delete out[k];
+    }
+  }
+  return out;
+}
 
 export const useFx = create<FxState>()((set, get) => ({
   tracers: [],
@@ -148,7 +174,10 @@ export const useFx = create<FxState>()((set, get) => ({
     later(delayMs, () => set((s) => ({ bursts: [...s.bursts.slice(-16), { ...b, id: nextId++, born: Date.now() }] }))),
   addText: (t, delayMs) =>
     later(delayMs, () => set((s) => ({ texts: [...s.texts.slice(-12), { ...t, id: nextId++, born: Date.now() }] }))),
-  flashBot: (botId) => set((s) => ({ botFlash: { ...s.botFlash, [botId]: (s.botFlash[botId] ?? 0) + 1 } })),
+  flashBot: (botId) => {
+    flashTouched.set(botId, Date.now());
+    set((s) => ({ botFlash: { ...s.botFlash, [botId]: (s.botFlash[botId] ?? 0) + 1 } }));
+  },
   alertBot: (botId) => set((s) => ({ botAlert: { ...s.botAlert, [botId]: Date.now() } })),
   markSpawn: (botId, sp) => set((s) => ({ spawnFx: { ...s.spawnFx, [botId]: { ...sp, at: Date.now() } } })),
   pulseTrap: (trapId) => set((s) => ({ trapPulse: { ...s.trapPulse, [trapId]: Date.now() } })),
@@ -166,21 +195,30 @@ export const useFx = create<FxState>()((set, get) => ({
     const bursts = s.bursts.filter((b) => now - b.born < b.dur);
     const texts = s.texts.filter((t) => now - t.born < TEXT_MS);
     const patch: Partial<FxState> = {};
-    if (tracers.length !== s.tracers.length || bursts.length !== s.bursts.length || texts.length !== s.texts.length) {
-      Object.assign(patch, { tracers, bursts, texts });
+    // Only replace the arrays that changed, so unchanged lists keep their identity (no re-render).
+    if (tracers.length !== s.tracers.length) patch.tracers = tracers;
+    if (bursts.length !== s.bursts.length) patch.bursts = bursts;
+    if (texts.length !== s.texts.length) patch.texts = texts;
+    const spawnFx = dropOld(s.spawnFx, (_k, v) => v.at, now, SPAWN_KEEP_MS);
+    if (spawnFx) patch.spawnFx = spawnFx;
+    const botFlash = dropOld(s.botFlash, (k) => flashTouched.get(k), now, MAP_KEEP_MS);
+    if (botFlash) {
+      patch.botFlash = botFlash;
+      for (const k of flashTouched.keys()) if (!(k in botFlash)) flashTouched.delete(k);
     }
-    const stale = Object.entries(s.spawnFx).filter(([, v]) => now - v.at > SPAWN_KEEP_MS);
-    if (stale.length) {
-      const spawnFx = { ...s.spawnFx };
-      for (const [k] of stale) delete spawnFx[k];
-      patch.spawnFx = spawnFx;
-    }
+    const botAlert = dropOld(s.botAlert, (_k, v) => v, now, MAP_KEEP_MS);
+    if (botAlert) patch.botAlert = botAlert;
+    const trapPulse = dropOld(s.trapPulse, (_k, v) => v, now, MAP_KEEP_MS);
+    if (trapPulse) patch.trapPulse = trapPulse;
     if (s.banner && now - s.banner.at > s.banner.ms + 500) patch.banner = null;
     if (Object.keys(patch).length) set(patch);
   },
 }));
 
-export const resetFx = () =>
+export const resetFx = () => {
+  for (const id of pending) clearTimeout(id);
+  pending.clear();
+  flashTouched.clear();
   useFx.setState({
     tracers: [],
     bursts: [],
@@ -196,3 +234,4 @@ export const resetFx = () =>
     flash: null,
     warnUntil: 0,
   });
+};

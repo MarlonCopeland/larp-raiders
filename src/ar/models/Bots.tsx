@@ -98,6 +98,11 @@ export const BotModel = memo(
         return () => clearTimeout(id);
       }
       setSunk(false);
+      // Surfaced again (possibly mid-dive): undo the sink offset the dive timeline wrote.
+      if (diveAt.current) {
+        diveAt.current = 0;
+        ViroGameLoopUtils.setPosition(emergeRef, [0, 0, 0]);
+      }
     }, [b.burrowed]);
     useTimeline(
       b.burrowed ? diveAt.current || Date.now() : 0,
@@ -176,17 +181,17 @@ export const BotModel = memo(
 
 const VANGUARD = new Set<BotKind>(['burrower', 'wallcrawler', 'spore', 'leech', 'shade', 'pylon']);
 
-function bodyMat(kind: BotKind, color: string): string {
+export function bodyMat(kind: BotKind, color: string): string {
   if (kind === 'shade') return shadow('#1A0B2E', 0.65);
   if (kind === 'leech') return skin('metal', color, 0.7);
   if (VANGUARD.has(kind)) return skin('chitin', color, 0.6);
   return skin(kind === 'bulwark' || kind === 'warden' ? 'rust' : 'metal', color, 0.5);
 }
-function accentMat(kind: BotKind, color: string): string {
+export function accentMat(kind: BotKind, color: string): string {
   if (VANGUARD.has(kind)) return glow(color, 0.9);
   return kind === 'bulwark' ? 'm_hazard' : 'm_metal';
 }
-function eyeColor(kind: BotKind): string {
+export function eyeColor(kind: BotKind): string {
   if (kind === 'spore') return '#C8FF6A';
   if (kind === 'leech') return '#7FE7FF';
   if (kind === 'shade' || kind === 'wallcrawler' || kind === 'pylon') return '#FF3DA6';

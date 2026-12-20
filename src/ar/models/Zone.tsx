@@ -11,7 +11,8 @@ import { Vec3 } from '../anchor';
 import { onFrame } from '../camera';
 import { Placement } from '../placement';
 import { glow } from '../materials';
-import { hostNow } from './common';
+import { MIN_SCALE, vecChanged } from '../nativeSync';
+import { GLIDE_SEND_MS, hostNow } from './common';
 
 const SEGMENTS = 36;
 const WALL_H = 7;
@@ -81,21 +82,38 @@ export const StormWall = memo(function StormWall({ pl, circleAt, next, color, wa
     }, 300);
     return () => clearInterval(id);
   }, []);
-  useEffect(
-    () =>
-      onFrame(() => {
-        const c = getRef.current(hostNow());
-        ViroGameLoopUtils.setPosition(wallRef, plRef.current.place(c.center, 0));
-        ViroGameLoopUtils.setScale(wallRef, [c.radius, 1, c.radius]);
-      }),
-    [],
-  );
+  useEffect(() => {
+    // Only write to native when the wall actually moved / resized (it is static between closes).
+    let lastPos: Vec3 | null = null;
+    let lastScale: Vec3 | null = null;
+    let lastSent = 0;
+    return onFrame((_dt, now) => {
+      if (now - lastSent < GLIDE_SEND_MS) return;
+      const c = getRef.current(hostNow());
+      const pos = plRef.current.place(c.center, 0);
+      const r = Math.max(MIN_SCALE, c.radius);
+      const scale: Vec3 = [r, 1, r];
+      let sent = false;
+      if (vecChanged(lastPos, pos, 0.005)) {
+        lastPos = pos;
+        sent = true;
+        ViroGameLoopUtils.setPosition(wallRef, pos);
+      }
+      if (vecChanged(lastScale, scale, 0.005)) {
+        lastScale = scale;
+        sent = true;
+        ViroGameLoopUtils.setScale(wallRef, scale);
+      }
+      if (sent) lastSent = now;
+    });
+  }, []);
   const initial = circleAt(hostNow());
+  const initialR = Math.max(MIN_SCALE, initial.radius);
   const ringPts = useMemo(() => ringPoints(ringC.radius, 0.05), [ringC.radius]);
   const nextPts = useMemo(() => (next ? ringPoints(next.radius, 0.06) : null), [next?.radius]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      <ViroNode ref={wallRef} position={pl.place(initial.center, 0)} scale={[initial.radius, 1, initial.radius]}>
+      <ViroNode ref={wallRef} position={pl.place(initial.center, 0)} scale={[initialR, 1, initialR]}>
         <ViroNode animation={{ name: 'throb', run: true, loop: true }}>
           <CylinderQuads height={height} mat={wallMat} />
         </ViroNode>

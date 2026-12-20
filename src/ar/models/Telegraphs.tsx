@@ -84,7 +84,7 @@ export type EmergenceView = {
   spawnLocal: number;
 };
 
-const EMERGE_COLOR = (kind: EmergeKind) => (kind === 'cache' ? '#FFD45C' : kind === 'leech' ? '#7FE7FF' : kind === 'pylon' || kind === 'shade' || kind === 'wallcrawler' ? '#FF3DA6' : '#FF8A3C');
+export const EMERGE_COLOR = (kind: EmergeKind) => (kind === 'cache' ? '#FFD45C' : kind === 'leech' ? '#7FE7FF' : kind === 'pylon' || kind === 'shade' || kind === 'wallcrawler' ? '#FF3DA6' : '#FF8A3C');
 
 /** The warning before something comes out of the ground, a wall, or the sky. */
 export const EmergenceModel = memo(

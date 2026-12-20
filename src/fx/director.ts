@@ -205,6 +205,20 @@ const BOSS_VOICE: Record<BossId, SoundName> = { hollow_king: 'boss_king', maw: '
 const bossColor = (id?: BossId) => (id ? BOSS_INTRO[id]?.color ?? BOSS_INFO[id].color : '#FF3DA6');
 
 /** Watches the raid and plays effects for each new event. Mount once on the raid screen. */
+/** Delayed effects scheduled by the director; cleared when the raid screen unmounts. */
+const timers = new Set<ReturnType<typeof setTimeout>>();
+function after(fn: () => void, ms: number) {
+  const id = setTimeout(() => {
+    timers.delete(id);
+    fn();
+  }, ms);
+  timers.add(id);
+}
+function clearTimers() {
+  for (const id of timers) clearTimeout(id);
+  timers.clear();
+}
+
 export function useFxDirector() {
   const raid = useSession((s) => s.raid);
   const myId = useSession((s) => s.myId);
@@ -225,7 +239,10 @@ export function useFxDirector() {
     const r = useSession.getState().raid;
     if (r && r.phase === 'live' && Date.now() - clockOffset - r.startedAt < 8000) playSound('raid_start');
     const id = setInterval(() => useFx.getState().prune(Date.now()), 200);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      clearTimers();
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Raid over.
@@ -275,7 +292,7 @@ export function useFxDirector() {
       if (e.kind === 'spawn' && e.botId) useFx.getState().markSpawn(e.botId, { surface: e.surface ?? 'ground', normal: e.normal });
       // Spread a batch out the way it happened on the host (snapshots arrive every ~0.5 s).
       const delay = Math.min(900, Math.max(0, e.at - first));
-      if (delay > 0) setTimeout(() => playEvent(e), delay);
+      if (delay > 0) after(() => playEvent(e), delay);
       else playEvent(e);
     }
   }, [raid?.eventSeq]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -309,7 +326,7 @@ export function useFxDirector() {
       if (h.immune) {
         fx.addBurst({ kind: 'shield', at: spot, color: '#8DA2BD', dur: 400 }, d);
         if (mine) fx.addText({ at: at(h.pos, height + 0.6), text: 'IMMUNE', color: '#8DA2BD' }, d);
-        if (mine && i === 0) setTimeout(() => playSound('shield_hit', 0.6, 250), d);
+        if (mine && i === 0) after(() => playSound('shield_hit', 0.6, 250), d);
         return;
       }
       const shielded = (h.shield ?? 0) > 0 && (h.shield ?? 0) >= h.amount;
@@ -325,7 +342,7 @@ export function useFxDirector() {
           d,
         );
       }
-      setTimeout(() => {
+      after(() => {
         const f = useFx.getState();
         if (h.targetKind === 'boss') {
           f.set({ bossFlash: f.bossFlash + 1, ...(h.weak ? { bossWeakAt: Date.now() } : {}) });
@@ -382,7 +399,7 @@ export function useFxDirector() {
         const hits = e.hits ?? [];
         if (defId === 'thunderjug' && e.to) {
           fx.addBurst({ kind: 'explosion', at: at(e.to, 0.3), color: '#FF9A3C', dur: 1100 }, travel);
-          setTimeout(() => playSound('explosion', vol(e.to)), travel);
+          after(() => playSound('explosion', vol(e.to)), travel);
         }
         showHits(r, hits, travel, mine, defId === 'zapstaff' ? ZAP_COLOR : '#FFD36B');
         // Zapstaff chains: arcs from the first target to the others.
@@ -401,10 +418,10 @@ export function useFxDirector() {
           const vanguard = kind === 'burrower' || kind === 'wallcrawler' || kind === 'spore' || kind === 'leech' || kind === 'shade' || kind === 'pylon';
           fx.addBurst({ kind: kind === 'spore' ? 'spore' : 'explosion', at: at(p, botCenter(kind)), color: vanguard ? '#FF3DA6' : big ? '#FF7A2F' : '#FFB524', dur: big ? 1400 : 1000 }, 120);
           fx.addBurst({ kind: 'debris', at: at(p, botCenter(kind)), color: vanguard ? '#5B2A86' : '#59606E', dur: 1200 }, 120);
-          setTimeout(() => playSound('bot_destroyed', vol(p)), 120);
+          after(() => playSound('bot_destroyed', vol(p)), 120);
         }
         if (mine) {
-          setTimeout(() => {
+          after(() => {
             useFx.getState().set({ killAt: Date.now() });
             buzz('success');
           }, 120);
@@ -437,7 +454,7 @@ export function useFxDirector() {
         if (atMe) {
           shownHurt();
           const shieldOnly = (e.shieldHit ?? 0) >= (e.amount ?? 0) && (e.amount ?? 0) > 0;
-          setTimeout(() => {
+          after(() => {
             hurtMe(e.amount ?? 5, e.from ?? null, shieldOnly);
             if (e.shieldBroke) playSound('shield_break');
             useFx.getState().addBurst({
@@ -475,7 +492,7 @@ export function useFxDirector() {
         if (e.to) fx.addBurst({ kind: 'loot', at: at(e.to, 0.5), color: RARITY_INFO[rarity].color, dur: 1500 }, 250);
         if (mine) {
           const ri = rarityIndex(rarity);
-          setTimeout(() => playSound(ri >= 3 ? 'loot_legendary' : ri >= 1 ? 'loot_rare' : 'loot_common'), 380);
+          after(() => playSound(ri >= 3 ? 'loot_legendary' : ri >= 1 ? 'loot_rare' : 'loot_common'), 380);
           buzz('success');
           if (ri >= 3) fx.screenFlash(RARITY_INFO[rarity].color, 0.25, 600);
         }
@@ -504,7 +521,7 @@ export function useFxDirector() {
           const meters = e.from ? dist(e.from, target) : 4;
           const travel = travelMs('throw', meters);
           fx.addTracer({ kind: 'throw', from: mine ? 'muzzle' : at(e.from ?? pos, PLAYER_CHEST), to: at(target, 0.4), color: effect === 'blast' ? '#FF7A2F' : '#9BE36B', dur: travel });
-          setTimeout(() => {
+          after(() => {
             playSound(effect === 'blast' ? 'explosion' : 'snare', vol(target));
             useFx.getState().addBurst({ kind: effect === 'blast' ? 'explosion' : 'snare', at: at(target, 0.4), color: effect === 'blast' ? '#FF7A2F' : '#9BE36B', dur: 1100 });
             for (const h of e.hits ?? []) {
@@ -653,7 +670,7 @@ export function useFxDirector() {
         const color = k ? POWERUP_COLOR[k] : '#36E2F4';
         if (mine) {
           playSound('powerup_get');
-          if (k === 'ping') setTimeout(() => playSound('ping'), 250);
+          if (k === 'ping') after(() => playSound('ping'), 250);
           buzz('success');
           fx.screenFlash(color, 0.4, 650);
           if (k) fx.showBanner(POWERUP_INFO[k].label.toUpperCase(), color, { sub: POWERUP_INFO[k].blurb, ms: 2000 });
@@ -762,7 +779,7 @@ export function useFxDirector() {
         const untilLocal = (e.untilAt ?? hostNow + 4000) + clockOffset;
         fx.set({ bossIntro: { bossId: id, at: Date.now(), untilAt: untilLocal } });
         playSound(BOSS_VOICE[id]);
-        setTimeout(() => playSound('boss_alert'), 600);
+        after(() => playSound('boss_alert'), 600);
         buzz('heavy');
         fx.shake(12);
         fx.warn(bossColor(id), 2500);
@@ -809,7 +826,7 @@ export function useFxDirector() {
         const id = e.bossId;
         const p = e.to;
         playSound('boss_down');
-        setTimeout(() => playSound('explosion'), 250);
+        after(() => playSound('explosion'), 250);
         buzz('success');
         fx.shake(16);
         fx.screenFlash('#FFFFFF', 0.55, 900);
@@ -904,7 +921,7 @@ export function useFxDirector() {
       case 'coreScored': {
         const ours = (e.crew ?? '') === myCrew;
         playSound(ours ? 'coin' : 'lose', ours ? 1 : 0.6);
-        if (ours) setTimeout(() => playSound('extract', 0.7), 200);
+        if (ours) after(() => playSound('extract', 0.7), 200);
         if (e.to) fx.addBurst({ kind: 'beam', at: at(e.to, 0.1), color: '#3EE08F', dur: 1200 });
         fx.showBanner(ours ? '+1 CORE DELIVERED' : 'ENEMY SCORED A CORE', ours ? '#3EE08F' : '#FF4D5E', { ms: 2000 });
         buzz(ours ? 'success' : 'warning');
@@ -1045,7 +1062,7 @@ export function useFxDirector() {
         playSound('ping', 0.9, 400);
         fx.showBanner(id === 'maw' ? 'THE MAW IS OPEN!' : 'CORE EXPOSED!', '#FFE14D', { sub: 'Aim for the glowing weak point', ms: 1800 });
         fx.set({ bossWeakAt: Date.now() });
-        if (e.effect === 'tarred') setTimeout(() => useFx.getState().showBanner('STUCK IN TAR!', '#FFB524', { sub: '+3 s exposed', ms: 1600 }), 1900);
+        if (e.effect === 'tarred') after(() => useFx.getState().showBanner('STUCK IN TAR!', '#FFB524', { sub: '+3 s exposed', ms: 1600 }), 1900);
         break;
       case 'start':
         if (e.attack === 'pylons') {

@@ -147,8 +147,30 @@ function pool(name: SoundName): Slot[] {
   return slots;
 }
 
-/** Create players for the clips a raid uses so the first shot isn't delayed. */
-export function preloadSounds(names: SoundName[] = Object.keys(SOURCES) as SoundName[]) {
+/**
+ * The clips almost every raid plays in its first seconds. Everything else is created
+ * lazily on first play (creating ~70 native players at raid start is slow and heavy).
+ */
+const CORE_SOUNDS: SoundName[] = [
+  'shot_pistol',
+  'shot_smg',
+  'shot_rifle',
+  'shot_shotgun',
+  'shot_fists',
+  'hit_bot',
+  'hitmarker',
+  'hurt',
+  'bot_shot',
+  'explosion',
+  'chest_open',
+  'loot_common',
+  'low_hp',
+  'reload',
+  'pickup',
+];
+
+/** Create players for the core raid clips so the first shot isn't delayed. */
+export function preloadSounds(names: SoundName[] = CORE_SOUNDS) {
   void ensureMode();
   for (const n of names) {
     try {
@@ -184,7 +206,9 @@ export function playSound(name: SoundName, volume = 1, minGapMs = 30) {
     const durMs = (p.duration || 1) * 1000;
     slot.busyUntil = now + durMs;
     if (p.playing || p.currentTime > 0) {
-      void p.seekTo(0).then(() => p.play());
+      p.seekTo(0)
+        .then(() => p.play())
+        .catch(() => {});
     } else {
       p.play();
     }

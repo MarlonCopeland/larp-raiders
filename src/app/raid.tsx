@@ -101,7 +101,9 @@ export default function RaidScreen() {
   const liveHeading = useLive((s) => s.heading);
   const aimedBotId = useLive((s) => s.aimedBotId);
   const liveAim = useLive((s) => (s as { aim?: FireTarget | null }).aim ?? null);
-  const aimAt = useLive((s) => (s as { aimAt?: number }).aimAt ?? 0);
+  // aimAt is bumped ~5×/s by the AR scene; read it at render (the 250 ms `now` tick keeps it fresh)
+  // instead of subscribing, so it doesn't add its own re-renders.
+  const aimAt = (useLive.getState() as { aimAt?: number }).aimAt ?? 0;
   const { width } = useWindowDimensions();
   // House Raids need the AR camera for position, so they always start in AR.
   const [mode, setMode] = useState<'ar' | 'radar'>(practice && !isHouse ? 'radar' : 'ar');
