@@ -11,7 +11,7 @@ take down giant bosses, and extract with your loot.
 Built to get kids off the couch and moving. 🌳
 
 - 📍 **Yard Raids** (GPS, 15–150 m) and 🏠 **House Raids**: scan a home and caches land on real
-  floors and furniture. iPhone and Android play together using a printed Home Base card.
+  floors, in corners and along walls (furniture detection needs an optional on-device model). iPhone and Android play together using a printed Home Base card.
 - 🎮 **5 modes**: Signal Run (extraction), **Last Signal** (battle royale with a shrinking Ion
   Storm), Boss Hunt, Hold the Line (defense waves), Signal Heist (capture)
 - 👑 **3 bosses**: The Hollow King, Maw of the Deep, The Dead Signal, each with phases, weak
@@ -30,8 +30,8 @@ Built to get kids off the couch and moving. 🌳
 
 See **[docs/SPEC-V2.md](docs/SPEC-V2.md)** for the v2 design (story, systems, modes, bosses),
 **[docs/SPEC.md](docs/SPEC.md)** for the v1 base game, and
-**[docs/HOUSE-RAID-SPEC.md](docs/HOUSE-RAID-SPEC.md)** for the planned indoor mode that places caches
-on real furniture.
+**[docs/HOUSE-RAID-SPEC.md](docs/HOUSE-RAID-SPEC.md)** for the original indoor-mode research.
+Before a device test, use **[docs/TESTING-V2.md](docs/TESTING-V2.md)**.
 
 ## Tech
 
