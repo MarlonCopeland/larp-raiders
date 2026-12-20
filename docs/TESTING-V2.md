@@ -30,6 +30,9 @@ networking. Test in this order. Each section notes what to look for and what usu
 - [ ] Place a Snap Trap from the trap button; a bot walking into it snaps.
 - [ ] TINKER tab: craft a Snap Trap from backpack materials.
 - [ ] Extract → debrief: the XP bar fills, a level-up burst plays, items are "transmitted".
+- [ ] First two raids: CHOIR-7 tips appear (cache → fight → backpack → extract) and move on
+      as each is done.
+- [ ] First launch: the story transmission plays before Safety; Skip works; Codex → Replay.
 
 ## 3. Boss Hunt (level 5 needed, or use a test profile)
 - [ ] After the scavenge timer, the name card shows, the boss rises, and the boss bar appears.
@@ -49,6 +52,11 @@ networking. Test in this order. Each section notes what to look for and what usu
   - [ ] Lock on both sides. Check that the item leaves the stash while locked (escrow).
   - [ ] Confirm on both. Each side gets the other's item.
   - [ ] Cancel case: the item returns.
+  - [ ] One player confirms, then the other leaves the room: the trade cancels and the item returns.
+  - [ ] Android back on the Trade Post goes back to the lobby; it does not leave the room.
+  - [ ] Known limit: trades go phone-to-phone. If the connection drops in the half second while
+        the second player confirms, one side can end up with a copy. The game never deletes items
+        in that case.
 - [ ] Last Signal (royale):
   - [ ] Storm wall visible, zone shrinks, purple storm damage tint.
   - [ ] Being downed gives a 30 s revive window; a teammate standing close revives.
