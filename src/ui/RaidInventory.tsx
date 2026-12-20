@@ -257,11 +257,12 @@ function ItemActions({
 /** Field recipes and what the backpack already holds toward them. */
 function Tinker({ me }: { me: PlayerState }) {
   const perks = me.perks ?? NO_PERKS;
-  const bag = [...me.backpack, ...me.loadout.quick];
+  const dispatch = useSession((s) => s.dispatch);
+  const bag = me.backpack;
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 24, gap: 10, paddingTop: 10 }}>
       <Text style={styles.dim}>
-        Field blueprints. Materials you carry out are banked to your stash — craft these at the Workbench between raids.
+        Field blueprints: build these right now from materials in your backpack. Bigger builds wait for the Workbench.
       </Text>
       {FIELD_RECIPES.map((r) => {
         const out = r.output ? getItem(r.output.defId) : null;
@@ -276,7 +277,19 @@ function Tinker({ me }: { me: PlayerState }) {
                 {cost.map((c) => `${getItem(c.defId).name} ${Math.min(countOf(bag, c.defId), c.qty)}/${c.qty}`).join(' · ')}
               </Text>
             </View>
-            <Text style={[styles.recipeTag, { color: ready ? T.good : T.faint }]}>{ready ? 'MATS ✓' : 'NEED MATS'}</Text>
+            {ready ? (
+              <Pressable
+                style={[styles.actBtn, { backgroundColor: T.good }]}
+                onPress={() => {
+                  playSound('craft');
+                  dispatch({ type: 'craftField', recipeId: r.id });
+                }}
+              >
+                <Text style={styles.actBtnText}>CRAFT</Text>
+              </Pressable>
+            ) : (
+              <Text style={[styles.recipeTag, { color: T.faint }]}>NEED MATS</Text>
+            )}
           </View>
         );
       })}

@@ -368,3 +368,23 @@ describe('house layout', () => {
     }
   });
 });
+
+describe('field crafting', () => {
+  it('crafts a Snap Trap from backpack materials and rejects when short', () => {
+    let s = raid({ mode: 'extraction' });
+    const t = s.clock;
+    s.players.p1.backpack = [
+      { uid: 'm1', defId: 'scrap_plate', rarity: 'common', tier: 1, qty: 3 },
+      { uid: 'm2', defId: 'rusty_gear', rarity: 'common', tier: 1, qty: 1 },
+    ];
+    const recipe = 'craft_snap_trap';
+    s = applyIntent(s, 'p1', { type: 'craftField', recipeId: recipe }, t + 10);
+    const bag = s.players.p1.backpack;
+    expect(bag.find((b) => b.defId === 'snap_trap')?.qty).toBe(1);
+    expect(bag.find((b) => b.defId === 'scrap_plate')?.qty).toBe(1);
+    expect(bag.some((b) => b.defId === 'rusty_gear')).toBe(false);
+    expect(s.events.some((e) => e.kind === 'crafted')).toBe(true);
+    // Not enough left for another one.
+    expect(applyIntent(s, 'p1', { type: 'craftField', recipeId: recipe }, t + 20)).toBe(s);
+  });
+});

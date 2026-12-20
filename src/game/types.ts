@@ -358,7 +358,8 @@ export type GameEventKind =
   | 'coreDropped'
   | 'relayHit'
   | 'playerHit'
-  | 'win';
+  | 'win'
+  | 'crafted';
 
 export type TargetKind = 'bot' | 'boss' | 'hazard' | 'trap' | 'player' | 'relay';
 
@@ -516,7 +517,9 @@ export type Intent =
   /** Start reviving a downed teammate (reviving also happens just by standing close). */
   | { type: 'revive'; playerId: string }
   /** Grab a power-up within 1.5 m (also automatic on move/tick). */
-  | { type: 'pickup'; powerUpId: string };
+  | { type: 'pickup'; powerUpId: string }
+  /** Craft a simple field recipe (Snap Trap, Smoke Puff…) from backpack materials. */
+  | { type: 'craftField'; recipeId: string };
 
 export type RaidResult = {
   playerId: string;

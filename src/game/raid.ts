@@ -1,3 +1,4 @@
+import { craft } from './crafting';
 /**
  * The raid simulation. Runs only on the host device; clients send Intents and
  * render the snapshots the host broadcasts. Everything here is pure: (state, input) → state.
@@ -441,6 +442,14 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       if (!mate || !mate.downed || mate.out || crewOf(mate) !== crewOf(me) || dist(mate.pos, me.pos) > REVIVE_RANGE) return prev;
       // Reviving itself happens in tick() while you stay close; this just announces it.
       emit(s, 'revive', `${me.name} is reviving ${mate.name}…`, { playerId: mate.id, targetId: me.id, stage: 'start', to: { ...mate.pos } });
+      return s;
+    }
+    case 'craftField': {
+      if (!live) return prev;
+      const made = craft(me.backpack, intent.recipeId, { level: me.level ?? 1, perks: me.perks, inField: true });
+      if ('error' in made || made.stash.length > backpackSlots(me)) return prev;
+      me.backpack = made.stash;
+      emit(s, 'crafted', `Crafted ${itemLabel(made.crafted)}`, { playerId, defId: made.crafted.defId, to: { ...me.pos } });
       return s;
     }
     case 'pickup': {
