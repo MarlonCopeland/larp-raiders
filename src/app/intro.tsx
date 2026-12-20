@@ -97,7 +97,9 @@ export default function Intro() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      finish();
+      // Back means "not now": don't push forward into Play; the story is in the Codex.
+      markIntroSeen();
+      router.back();
       return true;
     });
     return () => sub.remove();

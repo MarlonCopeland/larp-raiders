@@ -68,7 +68,7 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 // cloned for this step (so the public API stays pure).
 // ---------------------------------------------------------------------------
 
-export const MAX_EVENTS = 40;
+export const MAX_EVENTS = 100;
 export const SCRAP_LIFETIME_MS = 4 * 60 * 1000;
 /** Material dropped by popped Spore Pods (falls back if the catalog lacks it). */
 const SPORE_DROP = ITEMS.some((i) => i.id === 'scrap_plate') ? 'scrap_plate' : 'rusty_gear';

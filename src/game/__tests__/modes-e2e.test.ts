@@ -95,7 +95,7 @@ describe('every mode ends on its own', () => {
         expect(r.xpEarned).toBeGreaterThanOrEqual(0);
         expect(r.scripEarned).toBeGreaterThanOrEqual(0);
       }
-      expect(s.events.length).toBeLessThanOrEqual(40);
+      expect(s.events.length).toBeLessThanOrEqual(100);
     }
   });
 });

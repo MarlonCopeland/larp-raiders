@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { useEffect } from 'react';
 import { BackHandler, Share, StyleSheet, Text, View } from 'react-native';
 import { BOSS_INTRO, MODE_INFO } from '../game/lore';
@@ -38,9 +38,12 @@ export default function Lobby() {
     if (raid?.phase === 'live') router.replace('/raid');
     else if (raid?.phase === 'ended') router.replace('/debrief');
   }, [raid?.phase]);
+  const navigation = useNavigation();
   // Android back leaves properly (closes the room / tells the host) instead of just popping the screen.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Another screen (e.g. Trade Post) is on top: let the navigator pop it.
+      if (!navigation.isFocused()) return false;
       useSession.getState().leave();
       router.replace('/');
       return true;

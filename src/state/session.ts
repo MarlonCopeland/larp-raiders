@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { resetLive } from './live';
 import { addItems } from '../game/inventory';
 /**
@@ -120,7 +121,12 @@ let clientLayout: ExternalLayout | null = null;
 let lastHouseAsk = 0;
 /** Client: when the last snapshot arrived (host watchdog). */
 let lastSnapshotAt = 0;
-const HOST_SILENCE_MS = 12_000;
+const HOST_SILENCE_MS = 15_000;
+const LOBBY_SILENCE_MS = 120_000;
+// Coming back from the background: give the socket time to deliver a fresh snapshot.
+AppState.addEventListener('change', (st) => {
+  if (st === 'active') lastSnapshotAt = Date.now();
+});
 /** Trade sessions partners opened with me that I haven't accepted yet (by partner id). */
 const pendingTrades = new Map<string, TradeSession>();
 /** Trade ids already applied to my profile (never apply twice). */
@@ -196,7 +202,9 @@ export const useSession = create<SessionState>()((set, get) => {
   const lostHost = (reason: string) => {
     const raid = get().raid;
     stopNet();
-    if (useProfile.getState().tradeEscrow) useProfile.getState().releaseEscrow();
+    // Keep an escrow I already confirmed (the partner may have completed the trade); it comes back on restart.
+    const tr = get().trade;
+    if (useProfile.getState().tradeEscrow && !(tr && tr.confirmed[get().myId])) useProfile.getState().releaseEscrow();
     set({ status: 'error', error: reason, raid: raid?.phase === 'ended' ? raid : null, online: false, trade: null, tradeInvites: [] });
   };
 
@@ -259,6 +267,7 @@ export const useSession = create<SessionState>()((set, get) => {
     if (!cur || cur.id !== remote.id) {
       // Both opened a trade with each other at once: keep the session with the smaller id.
       if (cur && cur.status === 'open' && otherParty(cur, me) === partner && remote.status === 'open' && remote.id < cur.id) {
+        if (useProfile.getState().tradeEscrow?.id === cur.id) useProfile.getState().releaseEscrow();
         adoptTrade(remote);
         return;
       }
@@ -267,6 +276,15 @@ export const useSession = create<SessionState>()((set, get) => {
         pendingTrades.delete(partner);
         set((st) => ({ tradeInvites: st.tradeInvites.filter((i) => i.from !== partner) }));
       }
+      return;
+    }
+    // A finished trade is final on both phones, whatever the rev order.
+    if (remote.status === 'done' && cur.status !== 'done') {
+      adoptTrade(remote);
+      return;
+    }
+    if (cur.status === 'done') {
+      if (remote.status !== 'done') sendTrade(cur);
       return;
     }
     if (remote.rev > cur.rev) {
@@ -408,7 +426,11 @@ export const useSession = create<SessionState>()((set, get) => {
       // Watchdog: the host broadcasts every 500 ms, so a long silence means it's gone.
       lastSnapshotAt = Date.now();
       loop = setInterval(() => {
-        if (get().raid && Date.now() - lastSnapshotAt > HOST_SILENCE_MS) lostHost('Lost the host’s signal.');
+        const st = get();
+        if (!st.raid || st.status !== 'joined') return;
+        // In the lobby the host may be sharing the code from another app (JS suspended), so wait longer.
+        const limit = st.raid.phase === 'lobby' ? LOBBY_SILENCE_MS : HOST_SILENCE_MS;
+        if (Date.now() - lastSnapshotAt > limit) lostHost('Lost the host’s signal.');
       }, 2000);
       t.send({ t: 'hello', from: myId });
 
@@ -531,7 +553,9 @@ export const useSession = create<SessionState>()((set, get) => {
         const out = applyTradeAction(trade, myId, { type: 'cancel' });
         if (!out.error) sendTrade(out.session, { type: 'cancel' });
       }
-      if (trade && trade.status !== 'done' && useProfile.getState().tradeEscrow?.id === trade.id) useProfile.getState().releaseEscrow();
+      // After I confirm, the partner may already have completed the trade, so keep holding my offer
+      // (it is returned on the next app start if the trade never finishes).
+      if (trade && trade.status !== 'done' && !trade.confirmed[myId] && useProfile.getState().tradeEscrow?.id === trade.id) useProfile.getState().releaseEscrow();
       lastMine = null;
       set({ trade: null, tradeError: null });
     },

@@ -454,7 +454,11 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
     case 'craftField': {
       if (!live) return prev;
       const made = craft(me.backpack, intent.recipeId, { level: me.level ?? 1, perks: me.perks, inField: true });
-      if ('error' in made || made.stash.length > backpackSlots(me)) return prev;
+      if ('error' in made) return prev;
+      if (made.stash.length > backpackSlots(me)) {
+        emit(s, 'info', 'Backpack full: make room to craft that.', { playerId });
+        return s;
+      }
       me.backpack = made.stash;
       emit(s, 'crafted', `Crafted ${itemLabel(made.crafted)}`, { playerId, defId: made.crafted.defId, to: { ...me.pos } });
       return s;

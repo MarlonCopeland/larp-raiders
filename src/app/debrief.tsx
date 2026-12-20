@@ -1,5 +1,5 @@
 /** Debrief: result banner, animated Signal (XP) gain with level-up burst, transmitted loot, crew scores. */
-import { router } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, BackHandler, Easing, StyleSheet, Text, View } from 'react-native';
 import { playSound } from '../fx/sound';
@@ -91,9 +91,12 @@ export default function Debrief() {
   }, [banked, cap, clearDebriefFlags]);
 
   const online = useSession((s) => s.online);
+  const navigation = useNavigation();
   // Android back = Home (and close the room) instead of popping back into the finished raid.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Another screen (e.g. Trade Post) is on top: let the navigator pop it.
+      if (!navigation.isFocused()) return false;
       useSession.getState().leave();
       router.replace('/');
       return true;

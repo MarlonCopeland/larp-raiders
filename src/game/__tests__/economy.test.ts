@@ -391,3 +391,18 @@ describe('campaign', () => {
     expect(CHAPTERS).toHaveLength(5);
   });
 });
+
+describe('trade: confirming is final', () => {
+  it('blocks unlock, cancel and edits after you confirm', () => {
+    let s = createTradeSession('T2', 'A', 'B');
+    s = applyTradeAction(s, 'A', { type: 'lock' }).session;
+    s = applyTradeAction(s, 'B', { type: 'lock' }).session;
+    s = applyTradeAction(s, 'A', { type: 'confirm' }).session;
+    expect(applyTradeAction(s, 'A', { type: 'unlock' }).error).toBeTruthy();
+    expect(applyTradeAction(s, 'A', { type: 'cancel' }).error).toBeTruthy();
+    expect(applyTradeAction(s, 'A', { type: 'setScrip', scrip: 5 }).error).toBeTruthy();
+    // The partner can still back out before confirming.
+    expect(applyTradeAction(s, 'B', { type: 'cancel' }).session.status).toBe('cancelled');
+    expect(applyTradeAction(s, 'B', { type: 'confirm' }).session.status).toBe('done');
+  });
+});

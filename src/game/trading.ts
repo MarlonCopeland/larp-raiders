@@ -65,6 +65,9 @@ export function applyTradeAction(
   if (playerId !== session.a && playerId !== session.b) return fail('Not part of this trade.');
   if (session.status !== 'open') return fail('This trade is over.');
 
+  // Once you confirm, your side is final: the partner's confirm could already have completed
+  // the trade on their phone, so backing out now could duplicate items.
+  if (session.confirmed[playerId] && action.type !== 'confirm') return fail('You already confirmed. Waiting for your partner.');
   const mine = session.offers[playerId];
   const unlockedAll = { [session.a]: false, [session.b]: false };
   const edit = (offer: TradeOffer): { session: TradeSession } => ({
