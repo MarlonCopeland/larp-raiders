@@ -42,8 +42,10 @@ export type Settings = {
   haptics: boolean;
   /** Show the 3D weapon model in AR. */
   showWeapon: boolean;
+  /** Realistic hiding: real walls/furniture hide AR objects (depth-capable phones only). */
+  occlusion: boolean;
 };
-export const DEFAULT_PREFS: Settings = { sound: true, volume: 0.9, haptics: true, showWeapon: true };
+export const DEFAULT_PREFS: Settings = { sound: true, volume: 0.9, haptics: true, showWeapon: true, occlusion: false };
 
 /** Scrip a brand-new Tinkerer starts with. */
 export const STARTING_SCRIP = 250;

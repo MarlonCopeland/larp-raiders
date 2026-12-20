@@ -184,6 +184,14 @@ export default function Home() {
           onChange={(showWeapon) => setPrefs({ showWeapon })}
           color={T.edge}
         />
+        <ToggleRow
+          icon="🧱"
+          label="Realistic hiding"
+          sub="Real walls and furniture hide enemies and caches. Needs a newer phone; uses more battery."
+          value={prefs.occlusion}
+          onChange={(occlusion) => setPrefs({ occlusion })}
+          color={T.edge}
+        />
         <Body dim style={{ marginTop: SPACE.sm, fontSize: 14 }}>
           No accounts, no chat, no ads. Your stash lives on this phone.
         </Body>

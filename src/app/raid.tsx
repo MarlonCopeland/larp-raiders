@@ -149,6 +149,7 @@ export default function RaidScreen() {
         worldAlignment={HEADING_ALIGNED ? 'GravityAndHeading' : 'Gravity'}
         hdrEnabled
         bloomEnabled
+        occlusionMode={useProfile.getState().prefs.occlusion ? 'depthBased' : 'disabled'}
         initialScene={{ scene: RaidARScene as any }}
       />
     ),
