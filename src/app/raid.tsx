@@ -39,6 +39,7 @@ import { ObjectiveBar, ScoreChips } from '../ui/hud/ObjectiveBar';
 import { BuffsRow, ReviveRing, StatusOverlay, reviveInfo } from '../ui/hud/Status';
 import { Toasts, useEventToasts } from '../ui/hud/Toasts';
 import { TrapButton } from '../ui/hud/TrapPicker';
+import { Coach } from '../ui/hud/Coach';
 import { Radar } from '../ui/Radar';
 import { RaidInventory } from '../ui/RaidInventory';
 import { FONT, T } from '../ui/theme';
@@ -126,6 +127,8 @@ export default function RaidScreen() {
   }, [clockOffset]);
 
   const me = raid?.players[myId];
+  // Tips for brand-new Tinkerers (first two raids).
+  const firstRaids = useProfile((s) => s.stats.raids) < 2;
 
   // Quick-slot items you bring in leave your stash (unused ones come back afterwards).
   useEffect(() => {
@@ -419,6 +422,7 @@ export default function RaidScreen() {
       </SafeAreaView>
 
       <Toasts toasts={toasts} />
+      <Coach raid={raid} me={me} now={now} firstRaids={firstRaids} />
       {revive && <ReviveRing info={revive} />}
       <Banners />
       {isHouse && <AlignOverlay compact={house.aligned} />}
