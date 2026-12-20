@@ -42,6 +42,9 @@ networking. Test in this order. Each section notes what to look for and what usu
       mouth glows when open.
 - [ ] Dead Signal: pylons emerge, the boss is IMMUNE until they're down, then the phase 3 ring
       closes.
+- [ ] Dead Signal phase 2+: the beam telegraph sweeps across an arc; stepping out of the arc
+      avoids the hit.
+- [ ] Standing in Signal Static scrambles the radar.
 
 ## 4. Multiplayer (2+ phones, same yard)
 - [ ] Host → room code → join. Both crews show in the lobby.
@@ -71,7 +74,9 @@ networking. Test in this order. Each section notes what to look for and what usu
         get labels.
 - [ ] Review: rooms are detected, cache pins sit in sensible spots (tap a pin for its reason),
       and bathrooms are excluded.
-- [ ] Save the house, then Host.
+- [ ] Review → **Caches** mode: tap the map to drop a cache, tap a pin to remove it. **No-go**
+      mode: drag to draw a rectangle, tap it to remove it. Undo works, and the preview re-plans.
+- [ ] Save the house, then Host (or use "Host a raid here").
 - [ ] Each joining player: the house-align screen asks them to look at the card.
 - [ ] In the raid, everyone sees caches in the **same physical spots**. A 10–20 cm error is
       expected. If it's off by meters, the card was moved or printed at the wrong size.
