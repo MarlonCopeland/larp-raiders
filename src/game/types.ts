@@ -543,6 +543,8 @@ export type RaidResult = {
     mult: number;
   };
   scripEarned: number;
+  /** Traps this player placed (campaign chapter 2). */
+  trapsPlaced?: number;
   bossDefeated?: BossId;
   won?: boolean;
   mode: GameMode;

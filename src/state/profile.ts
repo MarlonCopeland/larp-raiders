@@ -92,6 +92,15 @@ type ProfileState = {
   sell(uid: string, qty?: number): ActionResult & { earned?: number };
   /** Apply a confirmed Trade Post swap to this device's stash. */
   applyTrade(myOffer: TradeOffer, theirOffer: TradeOffer): ActionResult;
+  /**
+   * Trade escrow: when you Lock, your offered items and Scrip leave the stash and wait here,
+   * so they can't be equipped, sold or traded twice. Unlock/cancel puts them back;
+   * a finished trade swaps in the partner's offer. Survives app restarts (released on launch).
+   */
+  tradeEscrow: { id: string; offer: TradeOffer } | null;
+  escrowOffer(tradeId: string, offer: TradeOffer): ActionResult;
+  releaseEscrow(): void;
+  settleEscrow(tradeId: string, theirOffer: TradeOffer): ActionResult;
   recordCampaign(event: CampaignEvent): void;
   /** Clear the debrief's level-up / chapter flags after showing them. */
   clearDebriefFlags(): void;
@@ -156,6 +165,7 @@ const progressionDefaults = () => ({
   lastLevelUps: [] as number[],
   lastChapters: [] as number[],
   lastRaidXp: null as ProfileState['lastRaidXp'],
+  tradeEscrow: null as ProfileState['tradeEscrow'],
 });
 
 // ---------------------------------------------------------------------------
@@ -312,8 +322,13 @@ export const useProfile = create<ProfileState>()(
         const earned = Math.max(0, Math.round(v2.xpEarned ?? 0));
         const raidScrip = Math.max(0, Math.round(v2.scripEarned ?? 0));
         const gained = gainXp(xp, scrip + raidScrip, earned + firstRaidBonus);
-        const camp = withCampaign(
-          { campaign: get().campaign, campaignClaimed: get().campaignClaimed, stash: merged },
+        // Traps placed count toward Chapter 2 ("Tinker") before the raid itself is recorded.
+        const trapsPlaced = Math.max(0, Math.round((result as RaidResult & { trapsPlaced?: number }).trapsPlaced ?? 0));
+        const pre = trapsPlaced
+          ? withCampaign({ campaign: get().campaign, campaignClaimed: get().campaignClaimed, stash: merged }, { type: 'trapPlaced', qty: trapsPlaced })
+          : { campaign: get().campaign, campaignClaimed: get().campaignClaimed, stash: merged, chapters: [] as number[] };
+        const camp0 = withCampaign(
+          { campaign: pre.campaign, campaignClaimed: pre.campaignClaimed, stash: pre.stash },
           {
             type: 'raid',
             extracted: result.extracted,
@@ -321,6 +336,7 @@ export const useProfile = create<ProfileState>()(
             bossDefeated: v2.bossDefeated,
           },
         );
+        const camp = { ...camp0, chapters: [...pre.chapters, ...camp0.chapters] };
         set({
           stash: camp.stash,
           equipped: { ...equipped, quick: Array.from(new Set(quick)) },
@@ -415,6 +431,43 @@ export const useProfile = create<ProfileState>()(
         return { ok: true };
       },
 
+      escrowOffer: (tradeId, offer) => {
+        const s = get();
+        if (s.tradeEscrow) return { ok: false, error: 'Another trade is still holding items.' };
+        const problem = validateOffer(s.stash, s.scrip, offer, selectEquippedUids(s));
+        if (problem) return { ok: false, error: problem };
+        const out = applyTradeOffers(s.stash, s.scrip, offer, { fromPlayerId: '', items: [], scrip: 0 });
+        if ('error' in out) return { ok: false, error: out.error };
+        set({ stash: out.stash, scrip: out.scrip, tradeEscrow: { id: tradeId, offer } });
+        return { ok: true };
+      },
+      releaseEscrow: () => {
+        const s = get();
+        if (!s.tradeEscrow) return;
+        const { offer } = s.tradeEscrow;
+        set({ stash: addItems(s.stash, offer.items).list, scrip: s.scrip + offer.scrip, tradeEscrow: null });
+      },
+      settleEscrow: (tradeId, theirOffer) => {
+        const s = get();
+        if (!s.tradeEscrow || s.tradeEscrow.id !== tradeId) return { ok: false, error: 'Nothing held for this trade.' };
+        const empty = { fromPlayerId: '', items: [], scrip: 0 };
+        const out = applyTradeOffers(s.stash, s.scrip, empty, theirOffer);
+        if ('error' in out) {
+          get().releaseEscrow();
+          return { ok: false, error: out.error };
+        }
+        const camp = withCampaign({ ...s, stash: out.stash }, { type: 'trade' });
+        set({
+          stash: camp.stash,
+          scrip: out.scrip,
+          tradeEscrow: null,
+          campaign: camp.campaign,
+          campaignClaimed: camp.campaignClaimed,
+          lastChapters: camp.chapters.length ? camp.chapters : s.lastChapters,
+        });
+        return { ok: true };
+      },
+
       recordCampaign: (event) => {
         const camp = withCampaign(get(), event);
         set({
@@ -442,6 +495,12 @@ export const useProfile = create<ProfileState>()(
       // Fill any field a save is missing (e.g. added after this version).
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<ProfileState>;
+        // A trade can't survive an app restart: give back anything that was held in escrow.
+        if (p.tradeEscrow && p.stash) {
+          p.stash = addItems(p.stash, p.tradeEscrow.offer.items).list;
+          p.scrip = (p.scrip ?? 0) + p.tradeEscrow.offer.scrip;
+          p.tradeEscrow = null;
+        }
         return {
           ...current,
           ...p,

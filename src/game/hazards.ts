@@ -93,7 +93,9 @@ export function tickHazards(s: RaidState, now: number, dt: number, rng: Rng) {
     if (h.kind === 'static') {
       if (h.vel) {
         h.pos = { x: h.pos.x + h.vel.x * dt, y: h.pos.y + h.vel.y * dt };
-        if (Math.hypot(h.pos.x, h.pos.y) > R) h.vel = { x: -h.vel.x, y: -h.vel.y }; // bounce off the edge
+        const d = Math.hypot(h.pos.x, h.pos.y);
+        // Bounce off the edge only when heading outward (otherwise a field spawned near the edge jitters).
+        if (d > R && h.pos.x * h.vel.x + h.pos.y * h.vel.y > 0) h.vel = { x: -h.vel.x, y: -h.vel.y };
       }
       if (now >= (h.nextPulseAt ?? 0)) {
         h.nextPulseAt = now + 1000;

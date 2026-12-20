@@ -77,8 +77,7 @@ export default function Host() {
     if (!center) return;
     // House Raid: plan chests/spawns from the saved scan. Player count isn't known yet, so plan for a small crew.
     const houseExtras = isHouse && house ? { layout: planForRaid(house, { players: 4 }), house } : {};
-    // TODO(session): drop the cast once hostRaid's opts include { layout?, house? }.
-    await (hostRaid as (o: Parameters<typeof hostRaid>[0] & Record<string, unknown>) => Promise<void>)({
+    await hostRaid({
       myId: profile.playerId,
       name: profile.name,
       team: profile.team,

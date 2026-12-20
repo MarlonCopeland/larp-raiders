@@ -2,49 +2,126 @@
  * The live game session. The host device owns the RaidState and runs the simulation;
  * clients send intents and mirror the host's snapshots. Solo play is just a host
  * with a LocalTransport.
+ *
+ * ─── API (for screens) ────────────────────────────────────────────────────────
+ *
+ * State (read with useSession((s) => s.x)):
+ *   role: 'host' | 'client' | null      myId: string       online: boolean
+ *   status: 'idle' | 'connecting' | 'joined' | 'error'      error: string | null
+ *   raid: RaidState | null              mirrored state; for House Raids `raid.layout` is merged
+ *                                       back in on clients (it is not in snapshots)
+ *   house: HouseMap | null              House Raid map (host: what it passed; clients: from the
+ *                                       `house` message). null for yard raids.
+ *   clockOffset: number                 local clock − host clock (ms)
+ *   trade: TradeSession | null          the open Trade Post session (null = none)
+ *   tradeInvites: { from: string; name: string }[]   players who opened a trade with me
+ *   tradeError: string | null           last rejected trade action (validation / protocol)
+ *   tradeResult: { id: string; ok: boolean; error?: string } | null
+ *                                       set once when a trade completes (stash already updated)
+ *
+ * Actions:
+ *   hostRaid({ myId, name, team, loadout, center, settings, online, layout?, house? }): Promise<void>
+ *       House Raid: pass layout = planForRaid(house, { seed, players }) and house = the HouseMap.
+ *       mapKind becomes 'house' automatically when layout is given.
+ *   joinRaid({ code, myId, name, team, loadout, myPos }): Promise<void>
+ *       myPos(): LatLon (GPS) | Vec2 (room-frame meters) | null. Yard raids need a LatLon inside
+ *       the play area. House raids join at the given Vec2 (or the card, 0,0); if a LatLon is
+ *       given the player must be within 60 m of the host's GPS center.
+ *   dispatch(intent)  start()  markBanked()  leave()
+ *   openTrade(partnerId)          open (or accept, if they invited me) a trade with a player
+ *                                 on the same room code. Works in the lobby and after the raid.
+ *   tradeAction(action): { ok: true } | { ok: false; error: string }
+ *                                 add/remove/setScrip/lock/unlock/confirm/cancel; validates my
+ *                                 offer against my stash before add/setScrip/lock/confirm.
+ *                                 When both confirm, each device applies the swap to its own
+ *                                 profile exactly once (useProfile.applyTrade, which also counts
+ *                                 the campaign 'trade' event — don't record it again).
+ *   declineTrade(fromId)          dismiss an invite (cancels their pending session)
+ *   closeTrade()                  cancel if still open, then clear `trade`
  */
+import type { ItemStack } from '../game/items';
 import { create } from 'zustand';
-import { LatLon, toLocal } from '../game/geo';
+import { LatLon, Vec2, haversine, toLocal } from '../game/geo';
+import type { ExternalLayout } from '../game/layout';
 import { applyIntent, createLobby, startRaid, tick } from '../game/raid';
-import { makeRoomCode, randomSeed } from '../game/rng';
+import { makeRoomCode, randomSeed, uid } from '../game/rng';
+import { TradeAction, TradeSession, applyTradeAction, createTradeSession, otherParty, validateOffer } from '../game/trading';
 import { Intent, Loadout, RaidSettings, RaidState, Team } from '../game/types';
+import { packHouse, packLayout, unpackHouse, unpackLayout } from '../house/pipeline';
+import type { HouseMap } from '../house/types';
 import { SupabaseTransport, onlineAvailable } from '../net/supabaseTransport';
 import { LocalTransport, NetMessage, Transport } from '../net/transport';
+import { selectEquippedUids, selectLevel, useProfile } from './profile';
 
 const TICK_MS = 250;
 const BROADCAST_EVERY = 2; // ticks
+/** House Raid: GPS (when available) must put you this close to the host to join. */
+export const HOUSE_JOIN_RANGE_M = 60;
+const HOUSE_RESEND_MS = 3000;
 
 type Role = 'host' | 'client';
+export type TradeInvite = { from: string; name: string };
+export type TradeResult = { id: string; ok: boolean; error?: string };
+type Result = { ok: true } | { ok: false; error: string };
+
+export type HostRaidOpts = {
+  myId: string;
+  name: string;
+  team: Team;
+  loadout: Loadout;
+  center: LatLon;
+  settings: RaidSettings;
+  online: boolean;
+  /** House Raid: the planned layout (planForRaid). */
+  layout?: ExternalLayout;
+  /** House Raid: the scanned map (sent to clients for rendering). */
+  house?: HouseMap;
+};
 
 type SessionState = {
   role: Role | null;
   myId: string;
   raid: RaidState | null;
+  house: HouseMap | null;
+  /** Quick-slot items I brought (they leave the stash once the raid goes live). */
+  joinedQuick: ItemStack[];
   online: boolean;
   status: 'idle' | 'connecting' | 'joined' | 'error';
   error: string | null;
   /** Local clock minus host clock, so timers line up on clients. */
   clockOffset: number;
   banked: boolean;
-  hostRaid(opts: {
-    myId: string;
-    name: string;
-    team: Team;
-    loadout: Loadout;
-    center: LatLon;
-    settings: RaidSettings;
-    online: boolean;
-  }): Promise<void>;
-  joinRaid(opts: { code: string; myId: string; name: string; team: Team; loadout: Loadout; myPos: () => LatLon | null }): Promise<void>;
+  trade: TradeSession | null;
+  tradeInvites: TradeInvite[];
+  tradeError: string | null;
+  tradeResult: TradeResult | null;
+  hostRaid(opts: HostRaidOpts): Promise<void>;
+  joinRaid(opts: { code: string; myId: string; name: string; team: Team; loadout: Loadout; myPos: () => LatLon | Vec2 | null }): Promise<void>;
   dispatch(intent: Intent): void;
   start(): void;
   markBanked(): void;
   leave(): void;
+  openTrade(partnerId: string): void;
+  tradeAction(action: TradeAction): Result;
+  declineTrade(fromId: string): void;
+  closeTrade(): void;
 };
 
 let transport: Transport | null = null;
 let unsubscribe: (() => void) | null = null;
 let loop: ReturnType<typeof setInterval> | null = null;
+let myName = '';
+/** House Raid wire message (host), packed once. */
+let houseMsg: NetMessage | null = null;
+/** Client: layout received from the host, merged into every snapshot. */
+let clientLayout: ExternalLayout | null = null;
+let lastHouseAsk = 0;
+/** Trade sessions partners opened with me that I haven't accepted yet (by partner id). */
+const pendingTrades = new Map<string, TradeSession>();
+/** Trade ids already applied to my profile (never apply twice). */
+const appliedTrades = new Set<string>();
+/** The last trade action I applied, for replay when both sides edit at once. */
+let lastMine: { id: string; rev: number; action: TradeAction } | null = null;
 
 function stopNet() {
   if (loop) clearInterval(loop);
@@ -53,14 +130,30 @@ function stopNet() {
   unsubscribe = null;
   transport?.close();
   transport = null;
+  houseMsg = null;
+  clientLayout = null;
+  lastHouseAsk = 0;
+  pendingTrades.clear();
+  lastMine = null;
 }
+
+const isLatLon = (p: LatLon | Vec2): p is LatLon => 'lat' in p && 'lon' in p;
+
+/** Snapshots leave the (heavy, static) house layout out; it travels once in a `house` message. */
+const wire = (raid: RaidState): RaidState => (raid.layout ? { ...raid, layout: undefined } : raid);
+
+const sameTrade = (a: TradeSession, b: TradeSession) =>
+  JSON.stringify([a.offers, a.locked, a.confirmed, a.status]) === JSON.stringify([b.offers, b.locked, b.confirmed, b.status]);
 
 export { onlineAvailable };
 
 export const useSession = create<SessionState>()((set, get) => {
   const broadcast = () => {
     const raid = get().raid;
-    if (raid && transport) transport.send({ t: 'snapshot', state: raid });
+    if (raid && transport) transport.send({ t: 'snapshot', state: wire(raid) });
+  };
+  const sendHouse = () => {
+    if (houseMsg && transport) transport.send(houseMsg);
   };
 
   const hostApply = (from: string, intent: Intent) => {
@@ -81,19 +174,124 @@ export const useSession = create<SessionState>()((set, get) => {
     }, TICK_MS);
   };
 
+  // ---- Trade Post ----
+
+  const sendTrade = (session: TradeSession, action?: TradeAction) => {
+    transport?.send({ t: 'trade', session, by: get().myId, action });
+  };
+
+  /**
+   * Keep my escrow in step with the session: hold my offer while I'm locked, give it back
+   * when I'm unlocked or the trade is cancelled, and swap in their offer when it's done.
+   * Because offered items leave the stash on Lock, neither side can duplicate them.
+   */
+  const syncEscrow = (s: TradeSession) => {
+    const me = get().myId;
+    const prof = useProfile.getState();
+    const held = prof.tradeEscrow?.id === s.id;
+    if (s.status === 'done') {
+      if (appliedTrades.has(s.id)) return;
+      appliedTrades.add(s.id);
+      const res = held
+        ? prof.settleEscrow(s.id, s.offers[otherParty(s, me)])
+        : prof.applyTrade(s.offers[me], s.offers[otherParty(s, me)]);
+      set({ tradeResult: res.ok ? { id: s.id, ok: true } : { id: s.id, ok: false, error: res.error } });
+      return;
+    }
+    const lockedMine = s.status === 'open' && !!s.locked[me];
+    if (lockedMine && !held && !prof.tradeEscrow) {
+      const res = prof.escrowOffer(s.id, s.offers[me]);
+      if (!res.ok) set({ tradeError: res.error });
+    } else if (!lockedMine && held) {
+      prof.releaseEscrow();
+    }
+  };
+  const finishIfDone = syncEscrow;
+
+  const adoptTrade = (s: TradeSession) => {
+    const partner = otherParty(s, get().myId);
+    set((st) => ({
+      trade: s,
+      tradeInvites: s.status === 'open' ? st.tradeInvites : st.tradeInvites.filter((i) => i.from !== partner),
+    }));
+    finishIfDone(s);
+  };
+
+  const onTradeMessage = (msg: NetMessage) => {
+    const me = get().myId;
+    if (msg.t === 'tradeReq') {
+      if (msg.to !== me || msg.from === me) return;
+      set((st) => ({ tradeInvites: [...st.tradeInvites.filter((i) => i.from !== msg.from), { from: msg.from, name: msg.name }] }));
+      return;
+    }
+    if (msg.t !== 'trade') return;
+    const remote = msg.session;
+    if (remote.a !== me && remote.b !== me) return;
+    const partner = otherParty(remote, me);
+    const cur = get().trade;
+
+    if (!cur || cur.id !== remote.id) {
+      // Both opened a trade with each other at once: keep the session with the smaller id.
+      if (cur && cur.status === 'open' && otherParty(cur, me) === partner && remote.status === 'open' && remote.id < cur.id) {
+        adoptTrade(remote);
+        return;
+      }
+      if (remote.status === 'open') pendingTrades.set(partner, remote);
+      else {
+        pendingTrades.delete(partner);
+        set((st) => ({ tradeInvites: st.tradeInvites.filter((i) => i.from !== partner) }));
+      }
+      return;
+    }
+    if (remote.rev > cur.rev) {
+      adoptTrade(remote);
+      return;
+    }
+    if (remote.rev === cur.rev && !sameTrade(remote, cur)) {
+      // Concurrent edits: player `a`'s version wins; `b` replays its own last action on top.
+      if (me === cur.b) {
+        const mine = lastMine && lastMine.id === cur.id && lastMine.rev === cur.rev ? lastMine : null;
+        const replay = mine ? applyTradeAction(remote, me, mine.action) : null;
+        if (mine && replay && !replay.error) {
+          lastMine = { id: cur.id, rev: replay.session.rev, action: mine.action };
+          adoptTrade(replay.session);
+          sendTrade(replay.session, mine.action);
+        } else adoptTrade(remote);
+      }
+    }
+  };
+
+  /** Subscribe to the room; role-specific handling plus the shared trade relay. */
+  const listen = (t: Transport, handler: (msg: NetMessage) => void) => {
+    unsubscribe = t.onMessage((msg) => {
+      if (msg.t === 'trade' || msg.t === 'tradeReq') onTradeMessage(msg);
+      else handler(msg);
+    });
+  };
+
+  const freshTrade = { trade: null, tradeInvites: [], tradeError: null, tradeResult: null } as const;
+
   return {
     role: null,
     myId: '',
     raid: null,
+    house: null,
+    joinedQuick: [],
     online: false,
     status: 'idle',
     error: null,
     clockOffset: 0,
     banked: false,
+    trade: null,
+    tradeInvites: [],
+    tradeError: null,
+    tradeResult: null,
 
-    async hostRaid({ myId, name, team, loadout, center, settings, online }) {
+    async hostRaid({ myId, name, team, loadout, center, settings, online, layout, house }) {
+      set({ joinedQuick: loadout.quick.map((q) => ({ ...q })) });
       stopNet();
-      set({ status: 'connecting', error: null, banked: false });
+      myName = name;
+      set({ status: 'connecting', error: null, banked: false, ...freshTrade, tradeInvites: [] });
       const code = online ? makeRoomCode() : 'SOLO';
       try {
         transport = online ? await SupabaseTransport.connect(code) : new LocalTransport();
@@ -101,23 +299,34 @@ export const useSession = create<SessionState>()((set, get) => {
         set({ status: 'error', error: (e as Error).message });
         return;
       }
-      let raid = createLobby({ code, hostId: myId, seed: randomSeed(), center, settings, now: Date.now() });
-      raid = applyIntent(raid, myId, { type: 'join', name, team, loadout, pos: { x: 0, y: 0 } }, Date.now());
-      set({ role: 'host', myId, raid, online, status: 'joined', clockOffset: 0 });
+      const lobbySettings: RaidSettings = layout
+        ? { ...settings, mapKind: 'house', radius: Math.max(5, Math.ceil(layout.radius)) }
+        : settings;
+      let raid = createLobby({ code, hostId: myId, seed: randomSeed(), center, settings: lobbySettings, now: Date.now(), layout });
+      const level = selectLevel(useProfile.getState());
+      raid = applyIntent(raid, myId, { type: 'join', name, team, loadout, pos: { x: 0, y: 0 }, level }, Date.now());
+      houseMsg = layout ? { t: 'house', house: house ? packHouse(house) : undefined, layout: packLayout(layout) } : null;
+      set({ role: 'host', myId, raid, house: layout ? house ?? null : null, online, status: 'joined', clockOffset: 0 });
 
-      unsubscribe = transport.onMessage((msg: NetMessage) => {
-        if (msg.t === 'hello') broadcast();
+      listen(transport, (msg) => {
+        if (msg.t === 'hello') {
+          broadcast();
+          sendHouse();
+        }
         if (msg.t === 'intent') {
           hostApply(msg.from, msg.intent);
           if (msg.intent.type === 'join' || msg.intent.type === 'setTeam' || msg.intent.type === 'leave') broadcast();
+          if (msg.intent.type === 'join') sendHouse();
         }
       });
       startHostLoop();
     },
 
     async joinRaid({ code, myId, name, team, loadout, myPos }) {
+      set({ joinedQuick: loadout.quick.map((q) => ({ ...q })) });
       stopNet();
-      set({ status: 'connecting', error: null, banked: false, role: 'client', myId, raid: null, online: true });
+      myName = name;
+      set({ status: 'connecting', error: null, banked: false, role: 'client', myId, raid: null, house: null, online: true, ...freshTrade, tradeInvites: [] });
       try {
         transport = await SupabaseTransport.connect(code.toUpperCase());
       } catch (e) {
@@ -126,15 +335,42 @@ export const useSession = create<SessionState>()((set, get) => {
       }
       const t = transport;
       let sentJoin = false;
-      unsubscribe = t.onMessage((msg) => {
+      let rejected: string | null = null;
+      listen(t, (msg) => {
+        if (msg.t === 'house') {
+          const layout = unpackLayout(msg.layout);
+          clientLayout = layout;
+          const raid = get().raid;
+          set({ house: msg.house ? unpackHouse(msg.house) : get().house, raid: raid ? { ...raid, layout } : raid });
+          return;
+        }
         if (msg.t === 'snapshot') {
-          set({ raid: msg.state, clockOffset: Date.now() - msg.state.clock });
+          const state = clientLayout && !msg.state.layout ? { ...msg.state, layout: clientLayout } : msg.state;
+          set({ raid: state, clockOffset: Date.now() - msg.state.clock });
+          const isHouse = state.settings.mapKind === 'house';
+          // Missed the house message? Ask again (the host answers hello with snapshot + house).
+          if (isHouse && !clientLayout && Date.now() - lastHouseAsk > HOUSE_RESEND_MS) {
+            lastHouseAsk = Date.now();
+            t.send({ t: 'hello', from: myId });
+          }
           if (!sentJoin) {
             const here = myPos();
-            if (!here) return;
+            let pos: Vec2;
+            if (isHouse) {
+              if (here && isLatLon(here) && haversine(state.center, here) > HOUSE_JOIN_RANGE_M) {
+                rejected = `You need to be at the host's house (within ${HOUSE_JOIN_RANGE_M} m).`;
+                return;
+              }
+              pos = here && !isLatLon(here) ? here : { x: 0, y: 0 };
+            } else {
+              if (!here) return;
+              pos = isLatLon(here) ? toLocal(state.center, here) : here;
+            }
+            rejected = null;
             sentJoin = true;
-            t.send({ t: 'intent', from: myId, intent: { type: 'join', name, team, loadout, pos: toLocal(msg.state.center, here) } });
-          } else if (msg.state.players[myId] && get().status !== 'joined') {
+            const level = selectLevel(useProfile.getState());
+            t.send({ t: 'intent', from: myId, intent: { type: 'join', name, team, loadout, pos, level } });
+          } else if (state.players[myId] && get().status !== 'joined') {
             set({ status: 'joined' });
           }
         }
@@ -152,6 +388,7 @@ export const useSession = create<SessionState>()((set, get) => {
       if (s.status === 'joined') return;
       if (!s.raid) set({ status: 'error', error: `No raid found with code ${code.toUpperCase()}.` });
       else if (s.raid.phase !== 'lobby') set({ status: 'error', error: 'That raid already started.' });
+      else if (rejected) set({ status: 'error', error: rejected });
       else set({ status: 'error', error: 'Could not join. Are you inside the play area?' });
       stopNet();
     },
@@ -166,6 +403,7 @@ export const useSession = create<SessionState>()((set, get) => {
       const { role, raid } = get();
       if (role !== 'host' || !raid || raid.phase !== 'lobby') return;
       set({ raid: startRaid(raid, Date.now()) });
+      sendHouse();
       broadcast();
     },
 
@@ -174,11 +412,88 @@ export const useSession = create<SessionState>()((set, get) => {
     },
 
     leave() {
-      const { role, myId } = get();
+      const { role, myId, trade } = get();
+      if (trade && trade.status === 'open') get().closeTrade();
       if (role === 'host') transport?.send({ t: 'closed', reason: 'The host ended the raid.' });
       else if (role === 'client') transport?.send({ t: 'intent', from: myId, intent: { type: 'leave' } });
       stopNet();
-      set({ role: null, raid: null, status: 'idle', error: null, clockOffset: 0 });
+      set({ role: null, raid: null, house: null, status: 'idle', error: null, clockOffset: 0, ...freshTrade, tradeInvites: [] });
+    },
+
+    openTrade(partnerId) {
+      const { myId, trade } = get();
+      if (!transport || !partnerId || partnerId === myId) return;
+      if (trade && trade.status === 'open') {
+        if (otherParty(trade, myId) === partnerId) return; // already trading with them
+        get().closeTrade();
+      }
+      const pending = pendingTrades.get(partnerId);
+      pendingTrades.delete(partnerId);
+      const session = pending && pending.status === 'open' ? pending : createTradeSession(uid('tr'), myId, partnerId);
+      if (session !== pending) transport.send({ t: 'tradeReq', from: myId, to: partnerId, name: myName || 'Tinkerer' });
+      lastMine = null;
+      set((st) => ({
+        trade: session,
+        tradeError: null,
+        tradeResult: null,
+        tradeInvites: st.tradeInvites.filter((i) => i.from !== partnerId),
+      }));
+      sendTrade(session);
+    },
+
+    tradeAction(action) {
+      const { trade, myId } = get();
+      const fail = (error: string): Result => {
+        set({ tradeError: error });
+        return { ok: false, error };
+      };
+      if (!trade) return fail('No trade is open.');
+      // Editing (or unlocking) returns anything held in escrow before re-checking the offer.
+      if (action.type !== 'confirm' && useProfile.getState().tradeEscrow?.id === trade.id) useProfile.getState().releaseEscrow();
+      const prof = useProfile.getState();
+      const equipped = selectEquippedUids(prof);
+      const mine = trade.offers[myId];
+      if (!mine) return fail('Not part of this trade.');
+      let check: string | null = null;
+      if (action.type === 'add') {
+        const items = [...mine.items.filter((x) => x.uid !== action.item.uid), action.item];
+        check = validateOffer(prof.stash, prof.scrip, { ...mine, items }, equipped);
+      } else if (action.type === 'setScrip') {
+        check = validateOffer(prof.stash, prof.scrip, { ...mine, scrip: action.scrip }, equipped);
+      } else if (action.type === 'lock') {
+        check = validateOffer(prof.stash, prof.scrip, mine, equipped);
+      } else if (action.type === 'confirm' && prof.tradeEscrow?.id !== trade.id) {
+        check = 'Lock your offer first.';
+      }
+      if (check) return fail(check);
+      const out = applyTradeAction(trade, myId, action);
+      if (out.error) return fail(out.error);
+      lastMine = { id: out.session.id, rev: out.session.rev, action };
+      set({ tradeError: null });
+      adoptTrade(out.session);
+      sendTrade(out.session, action);
+      return { ok: true };
+    },
+
+    declineTrade(fromId) {
+      const pending = pendingTrades.get(fromId);
+      pendingTrades.delete(fromId);
+      if (pending && pending.status === 'open') {
+        const out = applyTradeAction(pending, get().myId, { type: 'cancel' });
+        if (!out.error) sendTrade(out.session, { type: 'cancel' });
+      }
+      set((st) => ({ tradeInvites: st.tradeInvites.filter((i) => i.from !== fromId) }));
+    },
+
+    closeTrade() {
+      const { trade, myId } = get();
+      if (trade && trade.status === 'open') {
+        const out = applyTradeAction(trade, myId, { type: 'cancel' });
+        if (!out.error) sendTrade(out.session, { type: 'cancel' });
+      }
+      if (trade && trade.status !== 'done' && useProfile.getState().tradeEscrow?.id === trade.id) useProfile.getState().releaseEscrow();
+      lastMine = null;
+      set({ trade: null, tradeError: null });
     },
   };
 });

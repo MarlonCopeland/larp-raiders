@@ -165,6 +165,9 @@ describe('bosses', () => {
     expect(s.events.some((e) => e.kind === 'bossIntro' && e.bossId === bossId)).toBe(true);
     let maxPhase = 1;
     let telegraphs = 0;
+    // Snapshots only keep recent events, so collect everything the fight emits.
+    const seen = new Map<number, (typeof s.events)[number]>();
+    const collect = () => s.events.forEach((e) => seen.set(e.seq, e));
     for (let i = 0; i < 6000 && !s.bossDefeated; i++) {
       now += 300;
       godMode(s, 'p1');
@@ -174,7 +177,9 @@ describe('bosses', () => {
       s = pylon
         ? applyIntent(s, 'p1', { type: 'fire', botId: pylon.id }, now)
         : applyIntent(s, 'p1', { type: 'fire', targetKind: 'boss', weakPoint: true }, now);
+      collect();
       s = tick(s, now);
+      collect();
       maxPhase = Math.max(maxPhase, s.boss?.phase ?? 1);
       if (s.boss?.telegraph) telegraphs++;
     }
@@ -184,7 +189,7 @@ describe('bosses', () => {
     expect(s.events.some((e) => e.kind === 'bossDown')).toBe(true);
     expect(s.players.p1.xpEarned).toBeGreaterThanOrEqual(300);
     expect(s.beaconRevealAt).toBeLessThanOrEqual(now);
-    return s;
+    return { ...s, events: [...seen.values()] };
   };
 
   it('the Hollow King loses shield to its reactors and can be beaten', () => {

@@ -1,3 +1,11 @@
+/**
+ * The raid screen: AR camera (or big radar) under a themed HUD.
+ *   top     objective (per mode) · scores · level · mini radar · boss bar
+ *   middle  crosshair (weak-point aware) · banners · toasts · revive ring · prompts
+ *   bottom  HP/shield/ammo panel with quick slots, trap button, ZAP (PvP) and FIRE
+ * Yard raids track you with GPS (useRaidPresence); House Raids use the AR camera in the
+ * Home Base card's room frame (useHousePresence) and need the card in view to align.
+ */
 import { ViroARSceneNavigator } from '@reactvision/react-viro';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -7,23 +15,77 @@ import { HEADING_ALIGNED, RaidARScene } from '../ar/RaidARScene';
 import { fireWeapon, reloadWeapon, useFxDirector } from '../fx/director';
 import { playSound } from '../fx/sound';
 import { BOT_INFO } from '../game/bots';
-import { weaponStats } from '../game/combat';
-import { bearingDeg, dist } from '../game/geo';
-import { RARITY_INFO, getItem, itemLabel } from '../game/items';
-import { bestRarity } from '../game/loot';
-import { CAMP_RANGE, EXTRACT_SECONDS, OPEN_RANGE, describeLoot, teamScores } from '../game/raid';
-import { GameEvent, TEAM_INFO } from '../game/types';
+import { PLAYER_MAX_HP, weaponStats } from '../game/combat';
+import { dist } from '../game/geo';
+import { getItem, itemLabel } from '../game/items';
+import { BOSS_INTRO } from '../game/lore';
+import { PICKUP_RANGE, POWERUP_INFO } from '../game/powerups';
+import { OPEN_RANGE } from '../game/raid';
+import { RaidState, TargetKind } from '../game/types';
+import { useHousePresence } from '../hooks/useHousePresence';
 import { nudgePractice } from '../hooks/usePlayerLocation';
 import { useRaidPresence } from '../hooks/useRaidPresence';
+import { AlignOverlay } from '../house/AlignOverlay';
+import { useRoomFrame } from '../house/store';
 import { useLive } from '../state/live';
 import { useProfile } from '../state/profile';
 import { useSession } from '../state/session';
 import { CombatOverlay } from '../ui/CombatOverlay';
-import { Bar, C } from '../ui/kit';
+import { LevelBadge } from '../ui/components/LevelBadge';
+import { Banners } from '../ui/hud/Banners';
+import { BossBar } from '../ui/hud/BossBar';
+import { HUD_BG, HudLabel, HudMeter, HudNum, HudPanel } from '../ui/hud/HudPanel';
+import { ObjectiveBar, ScoreChips } from '../ui/hud/ObjectiveBar';
+import { BuffsRow, ReviveRing, StatusOverlay, reviveInfo } from '../ui/hud/Status';
+import { Toasts, useEventToasts } from '../ui/hud/Toasts';
+import { TrapButton } from '../ui/hud/TrapPicker';
 import { Radar } from '../ui/Radar';
 import { RaidInventory } from '../ui/RaidInventory';
+import { FONT, T } from '../ui/theme';
 
-type Toast = { seq: number; text: string; color: string; until: number };
+/** What the Fire button aims at (mirrors useLive.aim). */
+type FireTarget = { targetId: string; targetKind: TargetKind; weakPoint: boolean };
+/** AR aim older than this is ignored (the AR view isn't running or lost tracking). */
+const AIM_FRESH_MS = 1500;
+
+/** fireWeapon takes a target object (v2 director). Cast keeps this compiling against either director signature. */
+const fireAt = (target?: FireTarget) => (fireWeapon as unknown as (t?: FireTarget) => void)(target);
+
+function aimLabel(raid: RaidState, aim: FireTarget): string {
+  switch (aim.targetKind) {
+    case 'bot': {
+      const b = raid.bots.find((x) => x.id === aim.targetId);
+      return b ? BOT_INFO[b.kind].label : 'Target';
+    }
+    case 'boss':
+      return raid.boss ? BOSS_INTRO[raid.boss.id]?.name ?? raid.boss.name : 'Herald';
+    case 'player':
+      return raid.players[aim.targetId]?.name ?? 'Raider';
+    case 'hazard':
+      return 'Rift';
+    case 'trap':
+      return 'Boom Barrel';
+    case 'relay':
+      return 'Relay';
+  }
+}
+
+function aimPos(raid: RaidState, aim: FireTarget) {
+  switch (aim.targetKind) {
+    case 'bot':
+      return raid.bots.find((x) => x.id === aim.targetId)?.pos;
+    case 'boss':
+      return raid.boss?.pos;
+    case 'player':
+      return raid.players[aim.targetId]?.pos;
+    case 'hazard':
+      return raid.hazards.find((h) => h.id === aim.targetId)?.pos;
+    case 'trap':
+      return raid.traps.find((t) => t.id === aim.targetId)?.pos;
+    case 'relay':
+      return raid.relay?.pos;
+  }
+}
 
 export default function RaidScreen() {
   const raid = useSession((s) => s.raid);
@@ -33,19 +95,29 @@ export default function RaidScreen() {
   const leave = useSession((s) => s.leave);
   const practice = useProfile((s) => s.practiceMode);
   const commitQuick = useProfile((s) => s.commitQuick);
-  const loc = useRaidPresence();
+  const isHouse = raid?.settings.mapKind === 'house';
+  const loc = useRaidPresence(!isHouse);
+  const house = useHousePresence(isHouse);
   const myEnu = useLive((s) => s.myEnu);
+  const liveHeading = useLive((s) => s.heading);
   const aimedBotId = useLive((s) => s.aimedBotId);
+  const liveAim = useLive((s) => (s as { aim?: FireTarget | null }).aim ?? null);
+  const aimAt = useLive((s) => (s as { aimAt?: number }).aimAt ?? 0);
   const { width } = useWindowDimensions();
-  const [mode, setMode] = useState<'ar' | 'radar'>(practice ? 'radar' : 'ar');
+  // House Raids need the AR camera for position, so they always start in AR.
+  const [mode, setMode] = useState<'ar' | 'radar'>(practice && !isHouse ? 'radar' : 'ar');
   const [now, setNow] = useState(Date.now());
-  const [toasts, setToasts] = useState<Toast[]>([]);
   const [packOpen, setPackOpen] = useState(false);
-  const seenSeq = useRef<number>(raid?.eventSeq ?? 0);
   const committed = useRef(false);
   const holdTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const toasts = useEventToasts(raid, myId);
   useFxDirector();
   useEffect(() => () => stopFiring(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Every AR session is new: House Raids must re-align to the Home Base card.
+  useEffect(() => {
+    if (isHouse) useRoomFrame.getState().reset();
+  }, [isHouse]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now() - clockOffset), 250);
@@ -58,36 +130,11 @@ export default function RaidScreen() {
   useEffect(() => {
     if (!committed.current && me && raid?.phase === 'live') {
       committed.current = true;
-      commitQuick(me.loadout.quick);
+      // Commit what we brought in, not the live slots (some may already be used).
+      const brought = useSession.getState().joinedQuick;
+      commitQuick(brought.length ? brought : me.loadout.quick);
     }
   }, [me, raid?.phase, commitQuick]);
-
-  // Event toasts (sounds and haptics come from useFxDirector).
-  useEffect(() => {
-    if (!raid) return;
-    const fresh = raid.events.filter((e) => e.seq > seenSeq.current);
-    if (!fresh.length) return;
-    seenSeq.current = raid.events[raid.events.length - 1].seq;
-    const t = Date.now();
-    const mine = (e: GameEvent) => e.playerId === myId;
-    const personal = ['item', 'drop', 'equip', 'locked'];
-    const next = fresh
-      .filter((e) => !!e.text && (!personal.includes(e.kind) || mine(e)))
-      .map<Toast>((e) => ({
-        seq: e.seq,
-        text: e.kind === 'loot' && mine(e) && e.items ? `🎁 ${describeLoot(e.items)}` : e.text,
-        color:
-          e.kind === 'loot' && e.items && mine(e)
-            ? RARITY_INFO[bestRarity(e.items)].color
-            : e.kind === 'downed'
-              ? C.danger
-              : e.kind === 'beacon' || e.kind === 'extract'
-                ? C.accent
-                : C.text,
-        until: t + 3500,
-      }));
-    setToasts((old) => [...old.filter((o) => o.until > t), ...next].slice(-4));
-  }, [raid?.eventSeq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (raid?.phase === 'ended') router.replace('/debrief');
@@ -108,36 +155,52 @@ export default function RaidScreen() {
   if (!raid || !me) {
     return (
       <View style={[styles.fill, styles.center]}>
-        <Text style={styles.big}>Connection lost</Text>
-        <Pressable onPress={() => router.replace('/')}>
-          <Text style={[styles.big, { color: C.accent }]}>Home</Text>
+        <Text style={styles.big}>SIGNAL LOST</Text>
+        <Text style={styles.dim}>The connection to the host dropped.</Text>
+        <Pressable onPress={() => router.replace('/')} style={styles.homeBtn}>
+          <Text style={styles.homeText}>RETURN TO HUB</Text>
         </Pressable>
       </View>
     );
   }
 
+  const heading = isHouse ? liveHeading : loc.heading;
   const stats = weaponStats(me.loadout.weapon, me.loadout.attachments);
   const reloading = now < me.reloadUntil;
-  const remaining = Math.max(0, raid.endsAt - now);
-  const beaconLive = now >= raid.beaconRevealAt;
-  const scores = teamScores(raid);
   const pos = myEnu ?? me.pos;
+  const active = !me.downed && !me.extracted && !me.out;
+  const pvp = raid.settings.pvp;
   const nearestChest = raid.chests
     .filter((c) => !c.opened && dist(c.pos, pos) <= OPEN_RANGE)
     .sort((a, b) => dist(a.pos, pos) - dist(b.pos, pos))[0];
-  const aimed = raid.bots.find((b) => b.id === aimedBotId);
-  const campDist = dist(pos, raid.camps[me.team]);
-  const beaconDist = dist(pos, raid.beacon);
-  const arrowTo = (target: { x: number; y: number }) => (bearingDeg(pos, target) - loc.heading + 360) % 360;
+  const nearPower = raid.powerUps
+    .filter((p) => dist(p.pos, pos) <= PICKUP_RANGE + 0.75)
+    .sort((a, b) => dist(a.pos, pos) - dist(b.pos, pos))[0];
+  const aimFresh = mode === 'ar' && liveAim && Date.now() - aimAt < AIM_FRESH_MS ? liveAim : null;
+  const aim: FireTarget | null =
+    aimFresh && (aimFresh.targetKind !== 'player' || pvp)
+      ? aimFresh
+      : mode === 'ar' && aimedBotId
+        ? { targetId: aimedBotId, targetKind: 'bot', weakPoint: false }
+        : null;
+  const aimAtPos = aim ? aimPos(raid, aim) : undefined;
+  const aimDist = aimAtPos ? dist(pos, aimAtPos) : null;
+  const revive = reviveInfo(raid, me);
+  const lowAmmo = me.ammo <= Math.ceil(stats.magSize * 0.25) && !reloading;
 
   // Hold FIRE for automatic fire; fireWeapon enforces the weapon's fire rate.
-  function fireOnce() {
-    fireWeapon(mode === 'ar' ? useLive.getState().aimedBotId ?? undefined : undefined);
+  function currentTarget(): FireTarget | undefined {
+    const r = useSession.getState().raid;
+    const live = useLive.getState() as ReturnType<typeof useLive.getState> & { aim?: FireTarget | null; aimAt?: number };
+    if (mode !== 'ar') return undefined;
+    const a = live.aim && Date.now() - (live.aimAt ?? 0) < AIM_FRESH_MS ? live.aim : null;
+    if (a && (a.targetKind !== 'player' || r?.settings.pvp)) return a;
+    return live.aimedBotId ? { targetId: live.aimedBotId, targetKind: 'bot', weakPoint: false } : undefined;
   }
   function startFiring() {
     stopFiring();
-    fireOnce();
-    holdTimer.current = setInterval(fireOnce, 1000 / Math.min(8, stats.fireRate) + 15);
+    fireAt(currentTarget());
+    holdTimer.current = setInterval(() => fireAt(currentTarget()), 1000 / Math.min(8, stats.fireRate) + 15);
   }
   function stopFiring() {
     if (holdTimer.current) clearInterval(holdTimer.current);
@@ -161,160 +224,162 @@ export default function RaidScreen() {
       },
     ]);
   const step = (forward: number, right: number) => {
-    const h = (loc.heading * Math.PI) / 180;
+    const h = (heading * Math.PI) / 180;
     nudgePractice(forward * Math.sin(h) + right * Math.cos(h), forward * Math.cos(h) - right * Math.sin(h));
   };
+  const quickItems = [...me.loadout.quick, ...me.backpack.filter((b) => ['med', 'gadget'].includes(getItem(b.defId).category))].slice(0, 4);
+  const radarRange = Math.max(isHouse ? 8 : 20, raid.settings.radius * 1.1);
+  const bigRadar = (
+    <Radar
+      raid={raid}
+      me={pos}
+      myId={myId}
+      heading={heading}
+      size={width - 24}
+      range={radarRange}
+      now={now}
+      onTapChest={(chestId) => dispatch({ type: 'openChest', chestId })}
+      onTapBot={(id) => fireAt(id === 'boss' ? { targetId: 'boss', targetKind: 'boss', weakPoint: false } : { targetId: id, targetKind: 'bot', weakPoint: false })}
+      onTapPlayer={pvp ? (id) => fireAt({ targetId: id, targetKind: 'player', weakPoint: false }) : undefined}
+    />
+  );
 
   return (
     <View style={styles.fill}>
-      {mode === 'ar' ? arScene : <View style={[StyleSheet.absoluteFill, { backgroundColor: '#07110D' }]} />}
-      <CombatOverlay hp={me.hp} maxHp={100} heading={loc.heading} downed={me.downed} />
+      {mode === 'ar' || isHouse ? arScene : <View style={[StyleSheet.absoluteFill, { backgroundColor: T.bgDeep }]} />}
+      <CombatOverlay hp={me.hp} maxHp={PLAYER_MAX_HP} heading={heading} downed={me.downed} />
 
       <SafeAreaView style={StyleSheet.absoluteFill} pointerEvents="box-none" edges={['top', 'bottom']}>
-        {/* Top bar */}
+        {/* Top: objective + scores on the left, level + mini radar on the right */}
         <View style={styles.topBar} pointerEvents="box-none">
-          <View style={styles.panel}>
-            <Text style={styles.timer}>
-              {Math.floor(remaining / 60000)}:{String(Math.floor((remaining % 60000) / 1000)).padStart(2, '0')}
-            </Text>
-            <Text style={[styles.small, { color: TEAM_INFO.ember.color }]}>🔥 {scores.ember}</Text>
-            <Text style={[styles.small, { color: TEAM_INFO.tide.color }]}>🌊 {scores.tide}</Text>
-            <Text style={styles.small}>{beaconLive ? `🚁 ${Math.round(beaconDist)} m` : `🚁 in ${Math.ceil((raid.beaconRevealAt - now) / 60000)}m`}</Text>
-          </View>
-          {mode === 'ar' && (
-            <Radar raid={raid} me={pos} myId={myId} heading={loc.heading} size={130} range={30} now={now} />
-          )}
-        </View>
-
-        <View style={styles.row} pointerEvents="box-none">
-          <Pressable style={styles.pill} onPress={() => setMode(mode === 'ar' ? 'radar' : 'ar')}>
-            <Text style={styles.pillText}>{mode === 'ar' ? '🗺️ Radar' : '📷 AR'}</Text>
-          </Pressable>
-          <Pressable style={styles.pill} onPress={confirmLeave}>
-            <Text style={styles.pillText}>✖ Leave</Text>
-          </Pressable>
-          {!loc.practice && (loc.accuracy ?? 99) > 12 && (
-            <View style={[styles.pill, { backgroundColor: '#7A3B00CC' }]}>
-              <Text style={styles.pillText}>GPS ±{Math.round(loc.accuracy ?? 0)} m</Text>
+          <View style={{ gap: 6, flexShrink: 1 }} pointerEvents="box-none">
+            <ObjectiveBar raid={raid} me={me} pos={pos} now={now} />
+            <View style={styles.rowTight} pointerEvents="box-none">
+              <ScoreChips raid={raid} me={me} />
+              <BuffsRow me={me} now={now} />
             </View>
-          )}
+          </View>
+          <View style={{ alignItems: 'flex-end', gap: 6 }} pointerEvents="box-none">
+            {mode === 'ar' && <Radar raid={raid} me={pos} myId={myId} heading={heading} size={124} range={isHouse ? 8 : 30} now={now} />}
+            <View style={styles.rowTight}>
+              <LevelBadge level={me.level ?? 1} size={36} pulse={false} />
+              <Pressable style={styles.pill} onPress={() => setMode(mode === 'ar' ? 'radar' : 'ar')}>
+                <Text style={styles.pillText}>{mode === 'ar' ? 'RADAR' : 'AR'}</Text>
+              </Pressable>
+              <Pressable style={styles.pill} onPress={confirmLeave}>
+                <Text style={styles.pillText}>✕</Text>
+              </Pressable>
+            </View>
+          </View>
         </View>
 
-        {/* Toasts */}
-        <View style={styles.toasts} pointerEvents="none">
-          {toasts
-            .filter((t) => t.until > Date.now())
-            .map((t) => (
-              <Text key={t.seq} style={[styles.toast, { color: t.color }]}>
-                {t.text}
-              </Text>
-            ))}
-        </View>
+        {raid.boss && !raid.bossDefeated && (
+          <View style={{ marginTop: 6 }} pointerEvents="none">
+            <BossBar boss={raid.boss} now={now} />
+          </View>
+        )}
+        {!isHouse && !loc.practice && (loc.accuracy ?? 99) > 12 && (
+          <View style={[styles.gps]} pointerEvents="none">
+            <Text style={styles.gpsText}>GPS ±{Math.round(loc.accuracy ?? 0)} m</Text>
+          </View>
+        )}
 
         {/* Center: crosshair (AR) or big radar */}
         <View style={[styles.center, { flex: 1 }]} pointerEvents="box-none">
           {mode === 'radar' ? (
-            <Radar
-              raid={raid}
-              me={pos}
-              myId={myId}
-              heading={loc.heading}
-              size={width - 24}
-              range={Math.max(20, raid.settings.radius * 1.1)}
-              now={now}
-              onTapChest={(chestId) => dispatch({ type: 'openChest', chestId })}
-              onTapBot={(botId) => fireWeapon(botId)}
-            />
+            bigRadar
           ) : (
             <View pointerEvents="none" style={styles.center}>
-              <Text style={[styles.crosshair, aimed && { color: C.danger }]}>⊕</Text>
-              {aimed && (
-                <Text style={styles.small}>
-                  {BOT_INFO[aimed.kind].label} · {Math.round(dist(pos, aimed.pos))} m {dist(pos, aimed.pos) > stats.range ? '(too far)' : ''}
+              <View style={[styles.reticle, aim && { borderColor: aim.weakPoint ? T.amber : T.danger }]}>
+                <View style={[styles.reticleDot, aim && { backgroundColor: aim.weakPoint ? T.amber : T.danger }]} />
+              </View>
+              {aim?.weakPoint && <Text style={styles.weak}>◆ WEAK POINT ◆</Text>}
+              {aim && (
+                <Text style={styles.aimText}>
+                  {aimLabel(raid, aim)}
+                  {aimDist != null ? ` · ${Math.round(aimDist)} m${aimDist > stats.range ? ' (too far)' : ''}` : ''}
                 </Text>
               )}
             </View>
           )}
         </View>
 
-        {/* Status overlays */}
-        {me.downed && (
-          <View style={[styles.banner, { backgroundColor: '#7A0010DD' }]}>
-            <Text style={styles.bannerText}>💤 You're down! Walk back to your camp to reboot.</Text>
-            <View style={[styles.center, { flexDirection: 'row', gap: 8 }]}>
-              <Text style={[styles.bannerText, { fontSize: 28, transform: [{ rotate: `${arrowTo(raid.camps[me.team])}deg` }] }]}>⬆</Text>
-              <Text style={styles.bannerText}>
-                {Math.round(campDist)} m (get within {CAMP_RANGE} m)
-              </Text>
-            </View>
+        {/* Prompts and status */}
+        <StatusOverlay raid={raid} me={me} pos={pos} heading={heading} now={now} />
+        {active && (nearestChest || nearPower) && (
+          <View style={styles.prompts} pointerEvents="box-none">
+            {nearestChest && (
+              <Pressable style={styles.prompt} onPress={() => dispatch({ type: 'openChest', chestId: nearestChest.id })}>
+                <Text style={styles.promptText}>{nearestChest.locked ? '🔒 OPEN VAULT (KEY)' : '🎁 OPEN CACHE'}</Text>
+              </Pressable>
+            )}
+            {nearPower && (
+              <Pressable style={[styles.prompt, { backgroundColor: T.xp }]} onPress={() => dispatch({ type: 'pickup', powerUpId: nearPower.id })}>
+                <Text style={styles.promptText}>✦ GRAB {POWERUP_INFO[nearPower.kind].label.toUpperCase()}</Text>
+              </Pressable>
+            )}
           </View>
-        )}
-        {me.extracted && (
-          <View style={[styles.banner, { backgroundColor: '#0B5D2ADD' }]}>
-            <Text style={styles.bannerText}>🚁 Extracted! Your loot is safe. Cheer on your team!</Text>
-          </View>
-        )}
-        {!me.downed && !me.extracted && me.extractProgress > 0 && (
-          <View style={[styles.banner, { backgroundColor: '#00000099' }]}>
-            <Text style={styles.bannerText}>Extracting… hold still!</Text>
-            <Bar value={me.extractProgress} max={EXTRACT_SECONDS} color={C.accent} />
-          </View>
-        )}
-        {nearestChest && !me.downed && (
-          <Pressable style={styles.openBtn} onPress={() => dispatch({ type: 'openChest', chestId: nearestChest.id })}>
-            <Text style={styles.openText}>{nearestChest.locked ? '🔒 Open Vault (needs key)' : '🎁 Open chest'}</Text>
-          </Pressable>
         )}
 
         {/* Bottom HUD */}
         <View style={styles.bottom} pointerEvents="box-none">
-          <View style={[styles.panel, { flex: 1 }]}>
-            <Bar value={me.hp} max={100} color="#4CC26A" label={`HP ${Math.ceil(me.hp)}`} />
+          <HudPanel style={{ flex: 1, gap: 3 }}>
+            <View style={styles.barRow}>
+              <HudLabel color={T.good} style={styles.barLabel}>
+                HP
+              </HudLabel>
+              <HudMeter value={me.hp} max={PLAYER_MAX_HP} color={me.hp < 30 ? T.danger : T.good} height={8} segments={10} style={{ flex: 1 }} />
+              <HudNum size={12}>{Math.ceil(me.hp)}</HudNum>
+            </View>
             {me.maxShield > 0 || me.shield > 0 ? (
-              <Bar value={me.shield} max={Math.max(me.maxShield, me.shield)} color="#3D8BFF" label={`Shield ${Math.ceil(me.shield)}`} />
+              <View style={styles.barRow}>
+                <HudLabel color={T.shield} style={styles.barLabel}>
+                  SH
+                </HudLabel>
+                <HudMeter value={me.shield} max={Math.max(me.maxShield, me.shield)} color={T.shield} height={6} style={{ flex: 1 }} />
+                <HudNum size={12}>{Math.ceil(me.shield)}</HudNum>
+              </View>
             ) : null}
-            <Pressable onPress={() => reloadWeapon()} hitSlop={6}>
-              <Text style={styles.small}>
-                {me.loadout.weapon ? itemLabel(me.loadout.weapon) : 'Fists'} ·{' '}
-                <Text style={me.ammo <= Math.ceil(stats.magSize * 0.25) && !reloading ? { color: C.danger } : undefined}>
-                  {reloading ? 'Reloading…' : `${me.ammo}/${stats.magSize}`}
-                </Text>{' '}
-                · {stats.range} m {!reloading && me.ammo < stats.magSize ? '· tap to reload' : ''}
+            <Pressable onPress={() => reloadWeapon()} hitSlop={6} style={styles.weaponRow}>
+              <Text style={styles.weaponName} numberOfLines={1}>
+                {me.loadout.weapon ? itemLabel(me.loadout.weapon) : 'Fists'}
               </Text>
+              <HudNum size={15} color={reloading ? T.amber : lowAmmo ? T.danger : T.text}>
+                {reloading ? 'RELOAD' : `${me.ammo}/${stats.magSize}`}
+              </HudNum>
             </Pressable>
             <View style={styles.quickRow}>
               <Pressable style={[styles.quick, styles.pack]} onPress={openPack} accessibilityLabel="Open backpack">
-                <Text style={{ fontSize: 22 }}>🎒</Text>
+                <Text style={{ fontSize: 20 }}>🎒</Text>
                 <Text style={styles.quickQty}>{me.backpack.length}</Text>
               </Pressable>
-              {[...me.loadout.quick, ...me.backpack.filter((b) => ['med', 'gadget'].includes(getItem(b.defId).category))]
-                .slice(0, 4)
-                .map((q) => (
-                  <Pressable key={q.uid} style={styles.quick} onPress={() => dispatch({ type: 'useItem', uid: q.uid })}>
-                    <Text style={{ fontSize: 22 }}>{getItem(q.defId).icon}</Text>
-                    {q.qty > 1 && <Text style={styles.quickQty}>{q.qty}</Text>}
-                  </Pressable>
-                ))}
+              {quickItems.map((q) => (
+                <Pressable key={q.uid} style={styles.quick} disabled={!active} onPress={() => dispatch({ type: 'useItem', uid: q.uid })}>
+                  <Text style={{ fontSize: 20 }}>{getItem(q.defId).icon}</Text>
+                  {q.qty > 1 && <Text style={styles.quickQty}>{q.qty}</Text>}
+                </Pressable>
+              ))}
             </View>
-          </View>
-          <View style={{ gap: 8 }}>
-            {raid.settings.pvp && (
-              <Pressable style={[styles.fire, styles.zap]} onPress={() => dispatch({ type: 'zap' })}>
-                <Text style={styles.fireText}>ZAP</Text>
+          </HudPanel>
+          <View style={{ gap: 8, alignItems: 'center' }}>
+            <TrapButton raid={raid} me={me} myId={myId} pos={pos} disabled={!active} />
+            {pvp && (
+              <Pressable style={[styles.fire, styles.zap, !active && { opacity: 0.4 }]} disabled={!active} onPress={() => dispatch({ type: 'zap' })}>
+                <Text style={styles.zapText}>ZAP</Text>
               </Pressable>
             )}
             <Pressable
-              style={[styles.fire, (me.downed || reloading) && { opacity: 0.4 }]}
+              style={[styles.fire, aim?.weakPoint && { borderColor: T.amber }, (!active || reloading) && { opacity: 0.4 }]}
               onPressIn={startFiring}
               onPressOut={stopFiring}
-              disabled={me.downed}
+              disabled={!active}
             >
               <Text style={styles.fireText}>{reloading ? '…' : 'FIRE'}</Text>
             </Pressable>
           </View>
         </View>
 
-        {loc.practice && (
+        {loc.practice && !isHouse && (
           <View style={styles.dpad}>
             <Pressable style={styles.dbtn} onPress={() => step(2, 0)}>
               <Text style={styles.dtext}>▲</Text>
@@ -333,6 +398,11 @@ export default function RaidScreen() {
           </View>
         )}
       </SafeAreaView>
+
+      <Toasts toasts={toasts} />
+      {revive && <ReviveRing info={revive} />}
+      <Banners />
+      {isHouse && <AlignOverlay compact={house.aligned} />}
       <RaidInventory visible={packOpen} onClose={() => setPackOpen(false)} me={me} />
     </View>
   );
@@ -341,30 +411,37 @@ export default function RaidScreen() {
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: '#000' },
   center: { alignItems: 'center', justifyContent: 'center' },
-  big: { color: '#fff', fontSize: 24, fontWeight: '800', margin: 12 },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingHorizontal: 10, paddingTop: 6 },
-  panel: { backgroundColor: '#000000AA', borderRadius: 12, padding: 8, gap: 2 },
-  timer: { color: '#fff', fontSize: 24, fontWeight: '900', fontVariant: ['tabular-nums'] },
-  small: { color: '#fff', fontSize: 13, fontWeight: '700' },
-  row: { flexDirection: 'row', gap: 8, paddingHorizontal: 10, marginTop: 6 },
-  pill: { backgroundColor: '#000000AA', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16 },
-  pillText: { color: '#fff', fontWeight: '800', fontSize: 13 },
-  toasts: { position: 'absolute', top: 190, left: 12, right: 12, alignItems: 'center', gap: 4 },
-  toast: { backgroundColor: '#000000CC', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, fontWeight: '800', fontSize: 14, overflow: 'hidden' },
-  crosshair: { color: '#fff', fontSize: 54, opacity: 0.85 },
-  banner: { marginHorizontal: 12, padding: 12, borderRadius: 14, gap: 6, marginBottom: 8 },
-  bannerText: { color: '#fff', fontWeight: '800', fontSize: 16, textAlign: 'center' },
-  openBtn: { alignSelf: 'center', backgroundColor: C.accent, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 24, marginBottom: 8 },
-  openText: { color: '#1A1300', fontWeight: '900', fontSize: 17 },
+  big: { color: T.threat, fontFamily: FONT.display, fontSize: 24, letterSpacing: 3, margin: 8 },
+  dim: { color: T.dim, fontFamily: FONT.uiMed, fontSize: 15 },
+  homeBtn: { marginTop: 18, borderWidth: 1, borderColor: T.edge, paddingVertical: 10, paddingHorizontal: 22 },
+  homeText: { color: T.edge, fontFamily: FONT.displayBold, fontSize: 13, letterSpacing: 2 },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingHorizontal: 10, paddingTop: 6, gap: 8 },
+  rowTight: { flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' },
+  pill: { backgroundColor: HUD_BG, borderWidth: 1, borderColor: T.edge + '88', paddingHorizontal: 10, paddingVertical: 6 },
+  pillText: { color: T.edge, fontFamily: FONT.displayBold, fontSize: 11, letterSpacing: 1 },
+  gps: { alignSelf: 'center', marginTop: 6, backgroundColor: '#7A3B00CC', paddingHorizontal: 10, paddingVertical: 4 },
+  gpsText: { color: T.text, fontFamily: FONT.uiBold, fontSize: 13 },
+  reticle: { width: 44, height: 44, borderRadius: 22, borderWidth: 2, borderColor: '#FFFFFFCC', alignItems: 'center', justifyContent: 'center' },
+  reticleDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#FFFFFFCC' },
+  weak: { color: T.amber, fontFamily: FONT.displayBold, fontSize: 12, letterSpacing: 2, marginTop: 6 },
+  aimText: { color: T.text, fontFamily: FONT.uiBold, fontSize: 14, marginTop: 4, backgroundColor: '#06080D99', paddingHorizontal: 8 },
+  prompts: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' },
+  prompt: { backgroundColor: T.amber, paddingHorizontal: 18, paddingVertical: 11 },
+  promptText: { color: T.bgDeep, fontFamily: FONT.displayBold, fontSize: 13, letterSpacing: 1 },
   bottom: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 10, paddingBottom: 8 },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  barLabel: { width: 20 },
+  weaponRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 2 },
+  weaponName: { color: T.text, fontFamily: FONT.uiBold, fontSize: 14, flexShrink: 1 },
   quickRow: { flexDirection: 'row', gap: 6, marginTop: 4 },
-  quick: { width: 44, height: 44, borderRadius: 10, backgroundColor: '#FFFFFF22', alignItems: 'center', justifyContent: 'center' },
-  pack: { backgroundColor: '#FFB52455', borderWidth: 1, borderColor: C.accent },
-  quickQty: { position: 'absolute', right: 3, bottom: 1, color: '#fff', fontSize: 11, fontWeight: '900' },
-  fire: { width: 96, height: 96, borderRadius: 48, backgroundColor: '#FF5A5FDD', alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: '#fff' },
-  zap: { width: 70, height: 70, borderRadius: 35, backgroundColor: '#A35BFFDD', alignSelf: 'center' },
-  fireText: { color: '#fff', fontWeight: '900', fontSize: 20 },
-  dpad: { position: 'absolute', left: 12, bottom: 200, alignItems: 'center', gap: 4 },
-  dbtn: { width: 44, height: 44, borderRadius: 8, backgroundColor: '#FFFFFF33', alignItems: 'center', justifyContent: 'center' },
+  quick: { width: 42, height: 42, backgroundColor: '#FFFFFF14', borderWidth: 1, borderColor: T.line, alignItems: 'center', justifyContent: 'center' },
+  pack: { backgroundColor: T.amber + '33', borderColor: T.amber },
+  quickQty: { position: 'absolute', right: 3, bottom: 1, color: T.text, fontFamily: FONT.displayBold, fontSize: 10 },
+  fire: { width: 92, height: 92, borderRadius: 46, backgroundColor: '#FF4D5EDD', alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: T.text },
+  zap: { width: 62, height: 62, borderRadius: 31, backgroundColor: '#A35BFFDD', borderWidth: 2 },
+  fireText: { color: T.text, fontFamily: FONT.display, fontSize: 18, letterSpacing: 2 },
+  zapText: { color: T.text, fontFamily: FONT.displayBold, fontSize: 13 },
+  dpad: { position: 'absolute', left: 12, bottom: 220, alignItems: 'center', gap: 4 },
+  dbtn: { width: 44, height: 44, backgroundColor: '#FFFFFF33', alignItems: 'center', justifyContent: 'center' },
   dtext: { color: '#fff', fontSize: 20, fontWeight: '900' },
 });

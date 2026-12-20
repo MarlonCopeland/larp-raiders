@@ -296,6 +296,13 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
     }
     case 'leave': {
       if (!me) return prev;
+      // A Signal Core they were carrying drops where they stood, so the match can still finish.
+      const core = me.carryingCore ? s.cores?.find((c) => c.id === me.carryingCore) : undefined;
+      if (core) {
+        core.carrier = undefined;
+        core.pos = { ...me.pos };
+        emit(s, 'coreDropped', `${me.name} dropped a Signal Core!`, { playerId, id: core.id, to: { ...me.pos } });
+      }
       delete s.players[playerId];
       return s;
     }
@@ -725,7 +732,10 @@ export function tick(prev: RaidState, now: number): RaidState {
     }
     if (r.lootedChestId) {
       const c = s.chests.find((x) => x.id === r.lootedChestId);
-      if (c && !c.opened) {
+      if (!c || c.opened) {
+        // Another bot got there first this tick: don't let this one keep a copy of the loot.
+        r.bot.carried = b.carried;
+      } else {
         c.opened = true;
         c.openedBy = b.id;
         emit(s, 'botLoot', `A ${BOT_INFO[b.kind].label} ${b.kind === 'leech' ? 'drained' : 'looted'} a ${c.kind === 'scrap' ? SCRAP_LABEL : CHEST_INFO[c.kind].label}!`, {
@@ -865,6 +875,7 @@ export function raidResults(s: RaidState): RaidResult[] {
           mult,
         },
         scripEarned: scrip,
+        trapsPlaced: p.trapsPlaced ?? 0,
         bossDefeated: bossDefeated ? s.bossDefeated : undefined,
         won,
         mode: s.mode ?? 'extraction',

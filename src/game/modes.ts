@@ -1,3 +1,4 @@
+import { walkable } from './layout';
 /**
  * Game modes (spec §7) as hooks over the one shared simulation.
  *   setup   — once, at startRaid (after the map is built);
@@ -71,9 +72,16 @@ export const ZONE_STAGES = [
 ];
 export const FINAL_ZONE_DPS = 10;
 
-function nextCircle(cur: ZoneCircle, radius: number, rng: Rng): ZoneCircle {
-  const off = pointInRing(rng.next, 0, Math.max(0, cur.radius - radius));
-  return { center: { x: cur.center.x + off.x, y: cur.center.y + off.y }, radius };
+function nextCircle(cur: ZoneCircle, radius: number, rng: Rng, s?: RaidState): ZoneCircle {
+  const grid = s?.layout?.grid;
+  for (let i = 0; i < (grid ? 30 : 1); i++) {
+    const off = pointInRing(rng.next, 0, Math.max(0, cur.radius - radius));
+    const center = { x: cur.center.x + off.x, y: cur.center.y + off.y };
+    // House maps: the safe zone must end on real, open floor.
+    if (walkable(grid, center)) return { center, radius };
+  }
+  const fallback = s?.arena?.center ?? cur.center;
+  return { center: { ...fallback }, radius };
 }
 
 /** Crews that still have someone in the fight. */
@@ -112,7 +120,7 @@ function tickZone(s: RaidState, now: number, rng: Rng) {
         z.status = 'hold';
         z.dps = st.dps;
         z.stageUntil = now + st.hold * 1000;
-        z.next = nextCircle(z, s.settings.radius * st.frac, rng);
+        z.next = nextCircle(z, s.settings.radius * st.frac, rng, s);
         emit(s, 'zoneStage', `Zone ${z.stage}: the next circle is marked.`, { stage: z.stage, to: { ...z.next.center }, radius: z.next.radius, untilAt: z.stageUntil });
         // A Choir Cache falls at the next zone's center.
         scheduleEmergence(s, 'cache', z.next.center, 'sky', now, { delayMs: 5000 });
@@ -140,7 +148,7 @@ const royale: ModeHooks = {
     s.bots = s.bots.slice(0, s.targetBotCount);
     const R = s.settings.radius;
     const first = { center: { x: 0, y: 0 }, radius: R };
-    const next = nextCircle(first, R * ZONE_STAGES[0].frac, rng);
+    const next = nextCircle(first, R * ZONE_STAGES[0].frac, rng, s);
     s.zone = { ...first, next, stage: 1, status: 'hold', stageUntil: now + ZONE_STAGES[0].hold * 1000, dps: ZONE_STAGES[0].dps, nextPulseAt: now + 1000 };
     emit(s, 'zoneStage', 'The Ion Storm is coming. Stay inside the zone!', { stage: 1, to: { ...next.center }, radius: next.radius, untilAt: s.zone.stageUntil });
     scheduleEmergence(s, 'cache', next.center, 'sky', now, { delayMs: 5000 });

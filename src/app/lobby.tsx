@@ -29,8 +29,9 @@ export default function Lobby() {
   const start = useSession((s) => s.start);
   const leave = useSession((s) => s.leave);
   const setTeam = useProfile((s) => s.setTeam);
-  // Trade invites from the session's trade relay (optional until session.ts ships it).
-  const invites = useSession((s) => (s as unknown as { tradeInvites?: unknown[] }).tradeInvites?.length ?? 0);
+  // Trade invites from the session's trade relay.
+  const invites = useSession((s) => s.tradeInvites.length);
+  // GPS presence for yard raids only (auto-off for House Raids, where the AR room frame is used).
   useRaidPresence();
 
   useEffect(() => {
