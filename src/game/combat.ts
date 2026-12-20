@@ -163,6 +163,8 @@ export function damageBot(
   if (p) {
     p.score += info.points;
     p.takedowns += 1;
+    // Hold the Line: every takedown feeds the crew's scrap pool for field turrets.
+    if (s.mode === 'defense') s.teamScrap = (s.teamScrap ?? 0) + Math.max(4, Math.round(info.points / 4));
     p.takedownsByKind = { ...(p.takedownsByKind ?? {}), [bot.kind]: (p.takedownsByKind?.[bot.kind] ?? 0) + 1 };
     addXp(p, TAKEDOWN_XP[bot.kind] ?? DEFAULT_TAKEDOWN_XP);
     if (opts.trap) {

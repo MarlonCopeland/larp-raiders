@@ -28,7 +28,40 @@ function inFront(p: PlayerState, m: number): Vec2 {
 const isGadgetKind = (k: PlacedKind) => k === 'mine' || k === 'holo';
 
 /** Active (non-gadget) traps a player has out. */
-export const activeTrapsOf = (s: RaidState, playerId: string) => s.traps.filter((t) => t.owner === playerId && !isGadgetKind(t.kind));
+export const activeTrapsOf = (s: RaidState, playerId: string) => s.traps.filter((t) => t.owner === playerId && !t.field && !isGadgetKind(t.kind));
+
+/** Team scrap a field turret costs in Hold the Line. */
+export const FIELD_TURRET_COST = 40;
+
+/** Hold the Line: buy a Sentry Turret from the team scrap pool and drop it in front of `me`. */
+export function buyFieldTurret(s: RaidState, me: PlayerState, now: number): boolean {
+  if (s.mode !== 'defense' || (s.teamScrap ?? 0) < FIELD_TURRET_COST) return false;
+  const at = inFront(me, 1.5);
+  if (!walkable(s.layout?.grid, at)) return false;
+  const info = TRAP_INFO.turret;
+  const hp = Math.round((info.hp ?? 150) * perksOf(me).turretMult);
+  const trap: Trap = {
+    id: `t${s.eventSeq}_${s.traps.length}`,
+    kind: 'turret',
+    defId: 'sentry_turret',
+    owner: me.id,
+    team: me.team,
+    crew: crewOf(me),
+    pos: { ...at },
+    placedAt: now,
+    until: now + info.durationMs,
+    hp,
+    maxHp: hp,
+    armed: true,
+    field: true,
+    nextShotAt: now + 500,
+    nextPulseAt: now + (info.tickMs ?? 1000),
+  };
+  s.traps.push(trap);
+  s.teamScrap = (s.teamScrap ?? 0) - FIELD_TURRET_COST;
+  emit(s, 'trapPlaced', `${me.name} deployed a Field Turret`, { id: trap.id, playerId: me.id, trapKind: 'turret', defId: 'sentry_turret', to: { ...at }, radius: info.radius, untilAt: trap.until, team: me.team, crew: trap.crew });
+  return true;
+}
 
 export type PlaceResult = 'ok' | 'notTrap' | 'missing' | 'tooFar' | 'blocked' | 'limit';
 

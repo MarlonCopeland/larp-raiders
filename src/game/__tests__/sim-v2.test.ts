@@ -388,3 +388,17 @@ describe('field crafting', () => {
     expect(applyIntent(s, 'p1', { type: 'craftField', recipeId: recipe }, t + 20)).toBe(s);
   });
 });
+
+describe('hold the line: field turrets', () => {
+  it('takedowns fill the team scrap pool, which buys a turret outside the trap limit', () => {
+    let s = raid({ mode: 'defense' });
+    const t = s.clock;
+    expect(applyIntent(s, 'p1', { type: 'buyTurret' }, t + 5)).toBe(s); // pool empty
+    s.teamScrap = 45;
+    s = applyIntent(s, 'p1', { type: 'buyTurret' }, t + 10);
+    const turret = s.traps.find((x) => x.field);
+    expect(turret?.kind).toBe('turret');
+    expect(s.teamScrap).toBe(5);
+    expect(s.events.some((e) => e.kind === 'trapPlaced' && e.trapKind === 'turret')).toBe(true);
+  });
+});

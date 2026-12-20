@@ -202,6 +202,8 @@ export type Trap = {
   nextShotAt?: number;
   /** Shock mat: next damage pulse. */
   nextPulseAt?: number;
+  /** Bought from the team scrap pool in Hold the Line; doesn't count toward anyone's trap limit. */
+  field?: boolean;
   /** Gadgets (mine/holo): damage after Overclocker, and blast radius. */
   power?: number;
   radius?: number;
@@ -470,6 +472,8 @@ export type RaidState = {
   zone: Zone | null;
   /** Hold the Line: the Choir Relay. */
   relay?: Relay;
+  /** Hold the Line: scrap the crew earned from takedowns, spent on field turrets. */
+  teamScrap?: number;
   /** Hold the Line: current wave (0 = none yet) and when the next starts. */
   wave?: number;
   nextWaveAt?: number;
@@ -519,7 +523,9 @@ export type Intent =
   /** Grab a power-up within 1.5 m (also automatic on move/tick). */
   | { type: 'pickup'; powerUpId: string }
   /** Craft a simple field recipe (Snap Trap, Smoke Puff…) from backpack materials. */
-  | { type: 'craftField'; recipeId: string };
+  | { type: 'craftField'; recipeId: string }
+  /** Hold the Line: spend team scrap on a Sentry Turret in front of you. */
+  | { type: 'buyTurret' };
 
 export type RaidResult = {
   playerId: string;

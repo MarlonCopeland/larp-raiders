@@ -38,7 +38,7 @@ import { NO_PERKS } from './perks';
 import { autoPickup, pickUp, tickPowerUps } from './powerups';
 import { XP, xpForRaid } from './progression';
 import { createRng } from './rng';
-import { damageTrap, placeGadget, placeTrap, shootBarrel, tickTraps, trapDecoys, trapSlowZones, trapStructures } from './traps';
+import { damageTrap, placeGadget, placeTrap, shootBarrel, tickTraps, trapDecoys, trapSlowZones, trapStructures, buyFieldTurret } from './traps';
 import {
   DEFAULT_SETTINGS,
   HitInfo,
@@ -443,6 +443,10 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       // Reviving itself happens in tick() while you stay close; this just announces it.
       emit(s, 'revive', `${me.name} is reviving ${mate.name}…`, { playerId: mate.id, targetId: me.id, stage: 'start', to: { ...mate.pos } });
       return s;
+    }
+    case 'buyTurret': {
+      if (!live) return prev;
+      return buyFieldTurret(s, me, now) ? s : prev;
     }
     case 'craftField': {
       if (!live) return prev;

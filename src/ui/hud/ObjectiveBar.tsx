@@ -1,8 +1,10 @@
+import { FIELD_TURRET_COST } from '../../game/traps';
+import { useSession } from '../../state/session';
 /**
  * Top-left objective panel: raid clock plus the current mode's goal
  * (Lift Beacon, Ion Storm zone, herald countdown, relay waves, core scores).
  */
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Vec2, dist } from '../../game/geo';
 import { MODE_INFO } from '../../game/lore';
 import { WAVES, crewsAlive, modeOf } from '../../game/modes';
@@ -72,6 +74,16 @@ function ModeLine({ raid, me, pos, now }: Props) {
       return (
         <>
           <Row label={wave > WAVES ? 'Boss wave' : `Wave ${wave}/${WAVES}`} value={next > now && next < 8e15 ? `next ${fmtClock(next - now)}` : '—'} />
+          <View style={[styles.row, { marginTop: 3 }]}>
+            <HudLabel color={T.scrip}>⚙ Team scrap {raid.teamScrap ?? 0}</HudLabel>
+            <Pressable
+              disabled={(raid.teamScrap ?? 0) < FIELD_TURRET_COST}
+              onPress={() => useSession.getState().dispatch({ type: 'buyTurret' })}
+              style={[styles.buy, (raid.teamScrap ?? 0) < FIELD_TURRET_COST && { opacity: 0.4 }]}
+            >
+              <Text style={styles.buyText}>🗼 TURRET {FIELD_TURRET_COST}</Text>
+            </Pressable>
+          </View>
           {relay && (
             <View style={{ marginTop: 3 }}>
               <HudLabel color={relay.hp / relay.maxHp < 0.3 ? T.danger : T.edge}>Choir Relay {Math.ceil(relay.hp)}/{relay.maxHp}</HudLabel>
@@ -147,6 +159,8 @@ export function ScoreChips({ raid, me }: { raid: RaidState; me: PlayerState }) {
 }
 
 const styles = StyleSheet.create({
+  buy: { backgroundColor: T.amber, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginLeft: 8 },
+  buyText: { color: T.bgDeep, fontWeight: '900', fontSize: 11 },
   wrap: { minWidth: 170, maxWidth: 230, gap: 2 },
   head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   mode: { fontFamily: FONT.displayBold, fontSize: 11, letterSpacing: 1 },
