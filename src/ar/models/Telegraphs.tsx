@@ -73,7 +73,7 @@ function LineTelegraph({ t, start, end, pl, color }: { t: Telegraph; start: numb
       ViroGameLoopUtils.setScale(fill, [1, 1, Math.max(0.02, k)]);
       if (sweep) ViroGameLoopUtils.setRotation(turn, [0, yawA + span * k, 0]);
     },
-    [end, sweep],
+    [end, sweep, yawA, span],
   );
   return (
     <ViroNode position={pl.place(t.pos, 0.03)}>

@@ -426,7 +426,7 @@ export default function RaidScreen() {
       <Coach raid={raid} me={me} now={now} firstRaids={firstRaids} />
       {revive && <ReviveRing info={revive} />}
       <Banners />
-      <StoryFlash startedAt={raid.startedAt} />
+      <StoryFlash startedAt={raid.startedAt + clockOffset} />
       {isHouse && <AlignOverlay compact={house.aligned} />}
       <RaidInventory visible={packOpen} onClose={() => setPackOpen(false)} me={me} />
     </View>

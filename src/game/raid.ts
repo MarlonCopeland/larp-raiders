@@ -32,7 +32,7 @@ import { ItemStack, RARITIES, getItem, isAttachment, isWeapon, itemLabel } from 
 import { LUCK_PER_RANK } from './progression';
 import { addItems, removeItem, totalPoints } from './inventory';
 import { ExternalLayout } from './layout';
-import { CHEST_INFO, SCRAP_LABEL, bonusMaterial } from './loot';
+import { CHEST_INFO, SCRAP_LABEL, bonusMaterial, rollItem } from './loot';
 import { JOIN_SLACK, generateMap, pickBotKind } from './map';
 import { MODES, PVP_WEAPON_MULT, modeOf } from './modes';
 import { NO_PERKS, Perks } from './perks';
@@ -297,7 +297,7 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       const level = Number.isFinite(intent.level) ? Math.max(1, Math.min(30, Math.round(intent.level!))) : 1;
       const loadout = { ...intent.loadout, perks: sanitizePerks(intent.loadout.perks) };
       s.players[playerId] = newPlayer(playerId, intent.name, intent.team, loadout, intent.pos, now, level);
-      const badges = (intent.badges ?? []).filter((b) => b === 'banner' || b === 'signalbearer');
+      const badges = (Array.isArray(intent.badges) ? intent.badges : []).filter((b) => b === 'banner' || b === 'signalbearer');
       if (badges.length) s.players[playerId].badges = [...new Set(badges)];
       emit(s, 'info', `${s.players[playerId].name} joined ${intent.team === 'ember' ? 'Ember' : 'Tide'}`);
       return s;
@@ -359,7 +359,9 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       const rolled = chest.items.map((it) => {
         const r = RARITIES.indexOf(it.rarity);
         if (luckyChance <= 0 || r < 0 || r >= RARITIES.length - 1 || rng.next() >= luckyChance) return it;
-        return { ...it, rarity: RARITIES[r + 1] };
+        // Re-roll in the same category one rarity up (keeps rarity, tier and item consistent).
+        const up = rollItem(rng, RARITIES[r + 1], { [getItem(it.defId).category]: 1 });
+        return { ...it, defId: up.defId, rarity: up.rarity, tier: up.tier, qty: up.qty };
       });
       s.rngState = rng.state();
       const loot = bonus ? [...rolled, bonus] : rolled;

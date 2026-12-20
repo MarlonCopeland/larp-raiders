@@ -384,11 +384,14 @@ export function planHouseRaid(map: HouseMap, opts: PlanOptions): ExternalLayout 
   for (const p of map.manualCaches ?? []) {
     const i = at(ctx, p);
     if (i < 0 || !ctx.allowed[i] || inNoGo(map, p) || manual.some((m) => d2(m.pos, p) < 0.25)) continue;
+    // Not right on top of a camp or the Lift Beacon (within 0.5 m).
+    if (campList.some((c) => d2(c, p) < 0.25) || d2(beacon, p) < 0.25) continue;
     const r = ctx.roomOf[i];
     manual.push({ pos: { ...p }, hidden: 0.5, reason: `placed by the host in ${roomRef(map.rooms[r])}`, height: 0, room: r });
   }
   const removed = map.removedCaches ?? [];
-  const want = Math.max(manual.length, opts.chests ?? houseChestCount(usableArea(map), opts.players));
+  // Each cache the host removed lowers the count (but never below what they placed, or 1).
+  const want = Math.max(manual.length, 1, (opts.chests ?? houseChestCount(usableArea(map), opts.players)) - removed.length);
   const cands = generateCandidates(ctx, rng)
     .filter((c) => !campList.some((p) => d2(p, c.pos) < CAMP_KEEPOUT) && d2(beacon, c.pos) >= 1)
     .filter((c) => !removed.some((p) => d2(p, c.pos) < REMOVED_RADIUS) && !inNoGo(map, c.pos))
