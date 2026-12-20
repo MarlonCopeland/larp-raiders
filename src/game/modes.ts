@@ -256,7 +256,11 @@ const defense: ModeHooks = {
     emit(s, 'info', 'Defend the Choir Relay! First wave in 20 s — set your traps!', { to: { ...s.relay.pos } });
   },
   onTick(s, now, _dt, rng) {
-    if (s.relay && s.relay.hp > 0 && now >= (s.nextWaveAt ?? NEVER)) spawnWave(s, now, rng);
+    // The next wave waits for the crew to (mostly) clear this one, up to half a wave longer,
+    // so waves don't pile on top of each other.
+    const due = s.nextWaveAt ?? NEVER;
+    const left = s.bots.filter((b) => b.wave !== undefined).length + s.emergences.length;
+    if (s.relay && s.relay.hp > 0 && now >= due && (left <= 2 || now >= due + WAVE_MS / 2)) spawnWave(s, now, rng);
   },
   isOver(s, now) {
     if (now >= s.endsAt || !s.relay || s.relay.hp <= 0) return true;

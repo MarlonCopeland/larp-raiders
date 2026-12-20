@@ -735,7 +735,8 @@ export function tick(prev: RaidState, now: number): RaidState {
         emit(s, 'botShot', '', { botId: b.id, botKind: b.kind, targetId: hit.targetId, targetKind: 'trap', from: { ...r.bot.pos }, to: { ...(s.traps.find((t) => t.id === hit.targetId)?.pos ?? r.bot.pos) }, amount: Math.round(hit.amount) });
         damageTrap(s, hit.targetId, hit.amount);
       } else if (hit.targetKind === 'relay' && s.relay) {
-        s.relay.hp = Math.max(0, s.relay.hp - hit.amount);
+        // The Relay is armored: bots chip at it, so a crew has time to respond.
+        s.relay.hp = Math.max(0, s.relay.hp - hit.amount * RELAY_ARMOR);
         emit(s, 'relayHit', s.relay.hp <= 0 ? 'The Relay has fallen!' : '', {
           botId: b.id,
           botKind: b.kind,
@@ -843,6 +844,9 @@ function tickRevives(s: RaidState, now: number, dt: number) {
     }
   }
 }
+
+/** Fraction of bot damage the Choir Relay takes (Hold the Line tuning). */
+export const RELAY_ARMOR = 0.5;
 
 export function raidResults(s: RaidState): RaidResult[] {
   const mode = MODES[s.mode ?? 'extraction'];
