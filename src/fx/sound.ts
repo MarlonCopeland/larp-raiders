@@ -51,6 +51,35 @@ const SOURCES = {
   raid_end: require('../../assets/sfx/raid_end.wav'),
   tap: require('../../assets/sfx/tap.wav'),
   tick: require('../../assets/sfx/tick.wav'),
+  // v2: Dead Signal
+  boss_king: require('../../assets/sfx/boss_king.wav'),
+  boss_maw: require('../../assets/sfx/boss_maw.wav'),
+  boss_signal: require('../../assets/sfx/boss_signal.wav'),
+  boss_slam: require('../../assets/sfx/boss_slam.wav'),
+  boss_beam: require('../../assets/sfx/boss_beam.wav'),
+  boss_down: require('../../assets/sfx/boss_down.wav'),
+  telegraph: require('../../assets/sfx/telegraph.wav'),
+  emerge_ground: require('../../assets/sfx/emerge_ground.wav'),
+  emerge_wall: require('../../assets/sfx/emerge_wall.wav'),
+  emerge_sky: require('../../assets/sfx/emerge_sky.wav'),
+  trap_place: require('../../assets/sfx/trap_place.wav'),
+  trap_snap: require('../../assets/sfx/trap_snap.wav'),
+  turret_fire: require('../../assets/sfx/turret_fire.wav'),
+  powerup_spawn: require('../../assets/sfx/powerup_spawn.wav'),
+  powerup_get: require('../../assets/sfx/powerup_get.wav'),
+  zone_warning: require('../../assets/sfx/zone_warning.wav'),
+  storm_tick: require('../../assets/sfx/storm_tick.wav'),
+  revive: require('../../assets/sfx/revive.wav'),
+  level_up: require('../../assets/sfx/level_up.wav'),
+  coin: require('../../assets/sfx/coin.wav'),
+  craft: require('../../assets/sfx/craft.wav'),
+  ui_open: require('../../assets/sfx/ui_open.wav'),
+  ui_back: require('../../assets/sfx/ui_back.wav'),
+  wave_horn: require('../../assets/sfx/wave_horn.wav'),
+  core_pickup: require('../../assets/sfx/core_pickup.wav'),
+  win: require('../../assets/sfx/win.wav'),
+  lose: require('../../assets/sfx/lose.wav'),
+  ping: require('../../assets/sfx/ping.wav'),
 } as const;
 
 export type SoundName = keyof typeof SOURCES;
@@ -68,6 +97,10 @@ const POOL_SIZE: Partial<Record<SoundName, number>> = {
   bot_melee: 3,
   bot_destroyed: 2,
   explosion: 2,
+  turret_fire: 4,
+  trap_snap: 2,
+  storm_tick: 2,
+  coin: 2,
 };
 
 /** Per-clip loudness trim so nothing drowns out the rest. */
