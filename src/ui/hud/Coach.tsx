@@ -27,7 +27,7 @@ export function Coach({ raid, me, now, firstRaids }: { raid: RaidState; me: Play
     if (!firstRaids || !step) return;
     fade.setValue(0);
     Animated.timing(fade, { toValue: 1, duration: 400, useNativeDriver: true }).start();
-    playSound('ping', 0.5);
+    if (!me.downed && !me.extracted && !me.out) playSound('ping', 0.5);
   }, [i, firstRaids]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

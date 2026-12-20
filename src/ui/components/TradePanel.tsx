@@ -81,7 +81,7 @@ export function TradePanel({ session, myId, onAction, myName = 'You', partnerNam
         {(offer?.items ?? []).map((it) => (
           <Pressable
             key={it.uid}
-            disabled={who !== 'me' || !open}
+            disabled={who !== 'me' || !open || iConfirmed}
             onPress={() => act({ type: 'remove', uid: it.uid }, 'ui_back')}
             accessibilityLabel={who === 'me' ? `Remove ${itemLabel(it)}` : itemLabel(it)}
           >
@@ -109,7 +109,7 @@ export function TradePanel({ session, myId, onAction, myName = 'You', partnerNam
               onEndEditing={commitScrip}
               onBlur={commitScrip}
               keyboardType="number-pad"
-              editable={open}
+              editable={open && !iConfirmed}
               style={styles.scripInput}
               accessibilityLabel="Scrip to offer"
             />

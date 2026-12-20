@@ -191,7 +191,10 @@ export const useSession = create<SessionState>()((set, get) => {
       if (!raid) return;
       const next = raid.phase === 'live' ? tick(raid, Date.now()) : raid;
       if (next !== raid) set({ raid: next });
-      if (++n % BROADCAST_EVERY === 0) broadcast();
+      if (++n % BROADCAST_EVERY === 0) {
+        broadcast();
+        checkTradePartner();
+      }
     }, TICK_MS);
   };
 
@@ -204,8 +207,19 @@ export const useSession = create<SessionState>()((set, get) => {
     stopNet();
     // Keep an escrow I already confirmed (the partner may have completed the trade); it comes back on restart.
     const tr = get().trade;
-    if (useProfile.getState().tradeEscrow && !(tr && tr.confirmed[get().myId])) useProfile.getState().releaseEscrow();
+    const esc = useProfile.getState().tradeEscrow;
+    if (esc && tr && esc.id === tr.id && tr.status === 'open' && !tr.confirmed[get().myId]) useProfile.getState().releaseEscrow();
     set({ status: 'error', error: reason, raid: raid?.phase === 'ended' ? raid : null, online: false, trade: null, tradeInvites: [] });
+  };
+
+  /** The trade partner left the room: the trade can't finish, so cancel it here and return my offer. */
+  const checkTradePartner = () => {
+    const { trade, raid, myId } = get();
+    if (!trade || trade.status !== 'open' || !raid) return;
+    if (raid.players[otherParty(trade, myId)]) return;
+    const cancelled: TradeSession = { ...trade, status: 'cancelled', cancelledBy: otherParty(trade, myId), rev: trade.rev + 1 };
+    if (useProfile.getState().tradeEscrow?.id === trade.id) useProfile.getState().releaseEscrow();
+    set({ trade: cancelled, tradeError: 'Your trade partner left the room.' });
   };
 
   // ---- Trade Post ----
@@ -264,6 +278,12 @@ export const useSession = create<SessionState>()((set, get) => {
     const partner = otherParty(remote, me);
     const cur = get().trade;
 
+    const esc = useProfile.getState().tradeEscrow;
+    if (esc && esc.id === remote.id && remote.status !== 'open' && (!cur || cur.id !== remote.id)) {
+      if (remote.status === 'done') syncEscrow(remote);
+      else useProfile.getState().releaseEscrow();
+      return;
+    }
     if (!cur || cur.id !== remote.id) {
       // Both opened a trade with each other at once: keep the session with the smaller id.
       if (cur && cur.status === 'open' && otherParty(cur, me) === partner && remote.status === 'open' && remote.id < cur.id) {
@@ -287,6 +307,7 @@ export const useSession = create<SessionState>()((set, get) => {
       if (remote.status !== 'done') sendTrade(cur);
       return;
     }
+    if (cur.status === 'cancelled') return;
     if (remote.rev > cur.rev) {
       adoptTrade(remote);
       return;
@@ -393,6 +414,7 @@ export const useSession = create<SessionState>()((set, get) => {
           lastSnapshotAt = Date.now();
           const state = clientLayout && !msg.state.layout ? { ...msg.state, layout: clientLayout } : msg.state;
           set({ raid: state, clockOffset: Date.now() - msg.state.clock });
+          checkTradePartner();
           const isHouse = state.settings.mapKind === 'house';
           // Missed the house message? Ask again (the host answers hello with snapshot + house).
           if (isHouse && !clientLayout && Date.now() - lastHouseAsk > HOUSE_RESEND_MS) {
@@ -425,7 +447,15 @@ export const useSession = create<SessionState>()((set, get) => {
       });
       // Watchdog: the host broadcasts every 500 ms, so a long silence means it's gone.
       lastSnapshotAt = Date.now();
+      let lastTick = Date.now();
       loop = setInterval(() => {
+        const nowT = Date.now();
+        const paused = nowT - lastTick > 5000;
+        lastTick = nowT;
+        if (paused || AppState.currentState !== 'active') {
+          lastSnapshotAt = nowT; // we were asleep, not the host
+          return;
+        }
         const st = get();
         if (!st.raid || st.status !== 'joined') return;
         // In the lobby the host may be sharing the code from another app (JS suspended), so wait longer.
@@ -520,6 +550,8 @@ export const useSession = create<SessionState>()((set, get) => {
         check = validateOffer(prof.stash, prof.scrip, { ...mine, items }, equipped);
       } else if (action.type === 'setScrip') {
         check = validateOffer(prof.stash, prof.scrip, { ...mine, scrip: action.scrip }, equipped);
+      } else if (action.type === 'lock' && held && !heldHere) {
+        check = 'Your last trade is still settling. Reopen the app if this doesn’t clear.';
       } else if (action.type === 'lock' && !heldHere) {
         check = validateOffer(prof.stash, prof.scrip, mine, equipped);
       } else if (action.type === 'confirm' && !heldHere) {
