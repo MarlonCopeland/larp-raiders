@@ -1,20 +1,48 @@
 /**
  * Short-lived visual effects shared by the AR scene and the HUD overlay.
- * Positions are map meters (ENU) or 'me' (the camera / the player).
+ * Positions are map meters (ENU outdoors, room frame indoors) or 'me' (the camera / the player).
  */
 import { create } from 'zustand';
 import { Vec2 } from '../game/geo';
+import { BossId, Surface } from '../game/types';
 
 /** 'me' = the camera, 'muzzle' = the tip of your weapon, 'ahead' = 20 m straight out from the camera. */
 export type FxPoint = { at: Vec2; height: number } | 'me' | 'muzzle' | 'ahead';
 
-export type TracerKind = 'bullet' | 'pellets' | 'grenade' | 'laser' | 'heavy' | 'arc' | 'throw';
+export type TracerKind = 'bullet' | 'pellets' | 'grenade' | 'laser' | 'heavy' | 'arc' | 'throw' | 'acid' | 'beam';
 export type Tracer = { id: number; kind: TracerKind; from: FxPoint; to: FxPoint; color: string; born: number; dur: number };
 
-export type BurstKind = 'spark' | 'explosion' | 'shield' | 'smoke' | 'heal' | 'snare' | 'decoy' | 'loot' | 'debris';
+export type BurstKind =
+  | 'spark'
+  | 'explosion'
+  | 'shield'
+  | 'smoke'
+  | 'heal'
+  | 'snare'
+  | 'decoy'
+  | 'loot'
+  | 'debris'
+  // v2
+  | 'dust'
+  | 'spore'
+  | 'rift'
+  | 'shock'
+  | 'slam'
+  | 'beam';
 export type Burst = { id: number; kind: BurstKind; at: FxPoint; color: string; born: number; dur: number };
 
-export type FloatText = { id: number; at: FxPoint; text: string; color: string; born: number };
+export type FloatText = { id: number; at: FxPoint; text: string; color: string; born: number; big?: boolean };
+
+/** How a freshly spawned enemy arrives (drives the rise / push-out / descend animation). */
+export type SpawnFx = { surface: Surface; normal?: Vec2; at: number };
+
+/** A big centered announcement for the HUD ("WAVE 3", "PHASE 2", "STORM CLOSING"). */
+export type Banner = { text: string; sub?: string; color: string; at: number; ms: number };
+
+/** Boss name card trigger for the HUD (BOSS_INTRO[bossId] has the name, title and line). */
+export type BossIntroCard = { bossId: BossId; at: number; untilAt: number };
+
+export type ScreenFlash = { color: string; at: number; peak: number; ms: number };
 
 type FxState = {
   tracers: Tracer[];
@@ -24,16 +52,41 @@ type FxState = {
   botFlash: Record<string, number>;
   /** botId → time it spotted someone (shows a "!" over it). */
   botAlert: Record<string, number>;
+  /** botId → how it arrived (Date.now()). */
+  spawnFx: Record<string, SpawnFx>;
+  /** trapId → Date.now() of its last shot / pulse (turret recoil, shock flash). */
+  trapPulse: Record<string, number>;
+  /** Bumps make the boss flash. */
+  bossFlash: number;
+  /** Date.now() of the last weak-point hit on the boss (reactor/mouth/core flare). */
+  bossWeakAt: number;
 
   // HUD signals (Date.now() times).
   muzzleAt: number;
   hitAt: number;
+  /** Your last hit was a weak point / crit. */
+  critAt: number;
   killAt: number;
   hurtAt: number;
   hurtAmount: number;
   /** Compass bearing from the player to whatever hurt them, or null. */
   hurtBearing: number | null;
   shieldHitAt: number;
+  /** Ion Storm / Dead Signal ring damage (purple tint). */
+  zoneHurtAt: number;
+  /** Danger incoming at you (boss telegraph on you, emergence next to you): pulsing screen edges. */
+  warnAt: number;
+  warnUntil: number;
+  warnColor: string;
+  /** A full-screen color flash (power-ups, revive, boss down). */
+  flash: ScreenFlash | null;
+  /** Screen shake (slams, knock-ups). */
+  shakeAt: number;
+  shakeMag: number;
+  /** Big centered announcement for the HUD. */
+  banner: Banner | null;
+  /** Boss intro name card for the HUD. */
+  bossIntro: BossIntroCard | null;
   /** Local estimate of when our reload finishes (for the weapon model). */
   reloadUntil: number;
   lastLocalShot: number;
@@ -43,12 +96,19 @@ type FxState = {
   addText(t: Omit<FloatText, 'id' | 'born'>, delayMs?: number): void;
   flashBot(botId: string): void;
   alertBot(botId: string): void;
+  markSpawn(botId: string, s: Omit<SpawnFx, 'at'>): void;
+  pulseTrap(trapId: string): void;
+  showBanner(text: string, color: string, opts?: { sub?: string; ms?: number }): void;
+  screenFlash(color: string, peak?: number, ms?: number): void;
+  warn(color: string, ms?: number): void;
+  shake(mag?: number): void;
   set(p: Partial<FxState>): void;
   prune(now: number): void;
 };
 
 let nextId = 1;
 const TEXT_MS = 1000;
+const SPAWN_KEEP_MS = 4000;
 
 const later = (delayMs: number | undefined, fn: () => void) => (delayMs && delayMs > 0 ? setTimeout(fn, delayMs) : fn());
 
@@ -58,13 +118,27 @@ export const useFx = create<FxState>()((set, get) => ({
   texts: [],
   botFlash: {},
   botAlert: {},
+  spawnFx: {},
+  trapPulse: {},
+  bossFlash: 0,
+  bossWeakAt: 0,
   muzzleAt: 0,
   hitAt: 0,
+  critAt: 0,
   killAt: 0,
   hurtAt: 0,
   hurtAmount: 0,
   hurtBearing: null,
   shieldHitAt: 0,
+  zoneHurtAt: 0,
+  warnAt: 0,
+  warnUntil: 0,
+  warnColor: '#FF3DA6',
+  flash: null,
+  shakeAt: 0,
+  shakeMag: 0,
+  banner: null,
+  bossIntro: null,
   reloadUntil: 0,
   lastLocalShot: 0,
 
@@ -76,17 +150,49 @@ export const useFx = create<FxState>()((set, get) => ({
     later(delayMs, () => set((s) => ({ texts: [...s.texts.slice(-12), { ...t, id: nextId++, born: Date.now() }] }))),
   flashBot: (botId) => set((s) => ({ botFlash: { ...s.botFlash, [botId]: (s.botFlash[botId] ?? 0) + 1 } })),
   alertBot: (botId) => set((s) => ({ botAlert: { ...s.botAlert, [botId]: Date.now() } })),
+  markSpawn: (botId, sp) => set((s) => ({ spawnFx: { ...s.spawnFx, [botId]: { ...sp, at: Date.now() } } })),
+  pulseTrap: (trapId) => set((s) => ({ trapPulse: { ...s.trapPulse, [trapId]: Date.now() } })),
+  showBanner: (text, color, opts) => set({ banner: { text, color, sub: opts?.sub, at: Date.now(), ms: opts?.ms ?? 2600 } }),
+  screenFlash: (color, peak = 0.35, ms = 500) => set({ flash: { color, peak, ms, at: Date.now() } }),
+  warn: (color, ms = 1500) => {
+    const now = Date.now();
+    set({ warnAt: now, warnUntil: now + ms, warnColor: color });
+  },
+  shake: (mag = 8) => set({ shakeAt: Date.now(), shakeMag: mag }),
   set: (p) => set(p),
   prune: (now) => {
     const s = get();
     const tracers = s.tracers.filter((t) => now - t.born < t.dur + 80);
     const bursts = s.bursts.filter((b) => now - b.born < b.dur);
     const texts = s.texts.filter((t) => now - t.born < TEXT_MS);
+    const patch: Partial<FxState> = {};
     if (tracers.length !== s.tracers.length || bursts.length !== s.bursts.length || texts.length !== s.texts.length) {
-      set({ tracers, bursts, texts });
+      Object.assign(patch, { tracers, bursts, texts });
     }
+    const stale = Object.entries(s.spawnFx).filter(([, v]) => now - v.at > SPAWN_KEEP_MS);
+    if (stale.length) {
+      const spawnFx = { ...s.spawnFx };
+      for (const [k] of stale) delete spawnFx[k];
+      patch.spawnFx = spawnFx;
+    }
+    if (s.banner && now - s.banner.at > s.banner.ms + 500) patch.banner = null;
+    if (Object.keys(patch).length) set(patch);
   },
 }));
 
 export const resetFx = () =>
-  useFx.setState({ tracers: [], bursts: [], texts: [], botFlash: {}, botAlert: {}, hurtBearing: null, reloadUntil: 0 });
+  useFx.setState({
+    tracers: [],
+    bursts: [],
+    texts: [],
+    botFlash: {},
+    botAlert: {},
+    spawnFx: {},
+    trapPulse: {},
+    hurtBearing: null,
+    reloadUntil: 0,
+    banner: null,
+    bossIntro: null,
+    flash: null,
+    warnUntil: 0,
+  });

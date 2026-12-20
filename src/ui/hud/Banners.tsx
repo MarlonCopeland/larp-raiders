@@ -17,8 +17,8 @@ const BANNER_MS = 2600;
 const INTRO_MS = 4200;
 
 export function Banners() {
-  const banner = useFx((s) => (s as unknown as FxExtras).banner ?? null);
-  const intro = useFx((s) => (s as unknown as FxExtras).bossIntro ?? null);
+  const banner = useFx((s) => s.banner);
+  const intro = useFx((s) => s.bossIntro);
   return (
     <View pointerEvents="none" style={styles.layer}>
       {intro ? <BossCard key={`i${intro.at}`} intro={intro} /> : null}

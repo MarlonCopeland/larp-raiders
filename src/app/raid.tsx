@@ -48,8 +48,7 @@ type FireTarget = { targetId: string; targetKind: TargetKind; weakPoint: boolean
 /** AR aim older than this is ignored (the AR view isn't running or lost tracking). */
 const AIM_FRESH_MS = 1500;
 
-/** fireWeapon takes a target object (v2 director). Cast keeps this compiling against either director signature. */
-const fireAt = (target?: FireTarget) => (fireWeapon as unknown as (t?: FireTarget) => void)(target);
+const fireAt = (target?: FireTarget) => fireWeapon(target);
 
 function aimLabel(raid: RaidState, aim: FireTarget): string {
   switch (aim.targetKind) {
@@ -146,6 +145,8 @@ export default function RaidScreen() {
         style={StyleSheet.absoluteFill}
         autofocus
         worldAlignment={HEADING_ALIGNED ? 'GravityAndHeading' : 'Gravity'}
+        hdrEnabled
+        bloomEnabled
         initialScene={{ scene: RaidARScene as any }}
       />
     ),
