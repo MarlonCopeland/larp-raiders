@@ -148,9 +148,18 @@ const sameTrade = (a: TradeSession, b: TradeSession) =>
 export { onlineAvailable };
 
 export const useSession = create<SessionState>()((set, get) => {
+  // Snapshots only carry events since the last broadcast (plus a few older ones in case a
+  // packet was dropped), instead of the whole recent history every 500 ms.
+  let lastSentSeq = 0;
+  const RESEND_EVENTS = 6;
   const broadcast = () => {
     const raid = get().raid;
-    if (raid && transport) transport.send({ t: 'snapshot', state: wire(raid) });
+    if (!raid || !transport) return;
+    const w = wire(raid);
+    const fresh = w.events.filter((e) => e.seq > lastSentSeq);
+    const keep = Math.max(fresh.length, Math.min(RESEND_EVENTS, w.events.length));
+    lastSentSeq = raid.eventSeq;
+    transport.send({ t: 'snapshot', state: { ...w, events: w.events.slice(-keep) } });
   };
   const sendHouse = () => {
     if (houseMsg && transport) transport.send(houseMsg);
@@ -288,6 +297,7 @@ export const useSession = create<SessionState>()((set, get) => {
     tradeResult: null,
 
     async hostRaid({ myId, name, team, loadout, center, settings, online, layout, house }) {
+      lastSentSeq = 0;
       set({ joinedQuick: loadout.quick.map((q) => ({ ...q })) });
       stopNet();
       myName = name;
