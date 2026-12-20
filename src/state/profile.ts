@@ -1,11 +1,32 @@
-/** Persistent player profile: name, stash, loadout. Stored only on this device. */
+/**
+ * Persistent player profile: name, stash, loadout, and v2 progression
+ * (Signal XP, Scrip, skills, campaign). Stored only on this device.
+ */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { CampaignEvent, CampaignStats, EMPTY_CAMPAIGN, campaignBenchTier, campaignUnlocks, newlyCompleted, recordEvent } from '../game/campaign';
+import { craft as craftRecipe } from '../game/crafting';
 import { addItems, consumeDef, removeItem } from '../game/inventory';
 import { AttachmentSlot, ItemStack, UPGRADE_COSTS, getItem, isAttachment, isWeapon } from '../game/items';
 import { RolledItem } from '../game/loot';
+import {
+  BossId,
+  RESPEC_COST,
+  SkillId,
+  SkillRanks,
+  XP,
+  learn,
+  levelForXp,
+  levelReward,
+  levelsGained,
+  perksFor,
+  pointsSpent,
+  skillPointsForLevel,
+} from '../game/progression';
 import { uid } from '../game/rng';
+import { buy as shopBuy, dateKey, sell as shopSell } from '../game/shop';
+import { TradeOffer, applyTrade as applyTradeOffers, validateOffer } from '../game/trading';
 import { LatLon } from '../game/geo';
 import { Loadout, RaidResult, Team } from '../game/types';
 import { QUICK_SLOTS } from '../game/inventory';
@@ -24,6 +45,14 @@ export type Settings = {
 };
 export const DEFAULT_PREFS: Settings = { sound: true, volume: 0.9, haptics: true, showWeapon: true };
 
+/** Scrip a brand-new Tinkerer starts with. */
+export const STARTING_SCRIP = 250;
+
+/** v2 fields a RaidResult may carry (added to types.ts by the simulation). */
+type RaidResultV2 = Partial<{ xpEarned: number; scripEarned: number; bossDefeated: BossId; won: boolean; mode: string }>;
+
+export type ActionResult = { ok: true } | { ok: false; error: string };
+
 type ProfileState = {
   playerId: string;
   name: string;
@@ -35,6 +64,37 @@ type ProfileState = {
   practicePos: LatLon | null;
   seenSafety: boolean;
   prefs: Settings;
+  // --- v2 progression ---
+  /** Lifetime Signal (XP). Level comes from levelForXp(xp). */
+  xp: number;
+  scrip: number;
+  skills: SkillRanks;
+  skillPointsSpent: number;
+  campaign: CampaignStats;
+  /** Campaign chapters whose rewards were granted. */
+  campaignClaimed: number[];
+  /** 'YYYY-MM-DD' of the last banked raid (first-raid-of-the-day bonus). */
+  lastRaidDay: string;
+  /** Daily-deal purchases, reset when the day changes. */
+  dailyDealsBought: { day: string; counts: Record<string, number> };
+  /** For the debrief: levels reached by the last XP gain, chapters just finished, raid XP breakdown. */
+  lastLevelUps: number[];
+  lastChapters: number[];
+  lastRaidXp: { earned: number; firstRaidBonus: number; scrip: number } | null;
+
+  learnSkill(id: SkillId): ActionResult;
+  /** Reset all skills for RESPEC_COST Scrip. */
+  respecSkills(): ActionResult;
+  /** Craft at the Workbench. `targetUid` = weapon (upgrade) or attachment (fusion). */
+  craft(recipeId: string, targetUid?: string): ActionResult & { crafted?: ItemStack };
+  /** Buy a shop offer (offer id or permanent-stock defId). */
+  buy(offerId: string, qty?: number): ActionResult;
+  sell(uid: string, qty?: number): ActionResult & { earned?: number };
+  /** Apply a confirmed Trade Post swap to this device's stash. */
+  applyTrade(myOffer: TradeOffer, theirOffer: TradeOffer): ActionResult;
+  recordCampaign(event: CampaignEvent): void;
+  /** Clear the debrief's level-up / chapter flags after showing them. */
+  clearDebriefFlags(): void;
   setPrefs(p: Partial<Settings>): void;
   setName(name: string): void;
   setTeam(team: Team): void;
@@ -79,8 +139,64 @@ const initial = () => {
     practicePos: null,
     seenSafety: false,
     prefs: DEFAULT_PREFS,
+    ...progressionDefaults(),
   };
 };
+
+/** Defaults for the v2 fields (also used to migrate v1 saves). */
+const progressionDefaults = () => ({
+  xp: 0,
+  scrip: STARTING_SCRIP,
+  skills: {} as SkillRanks,
+  skillPointsSpent: 0,
+  campaign: EMPTY_CAMPAIGN,
+  campaignClaimed: [] as number[],
+  lastRaidDay: '',
+  dailyDealsBought: { day: '', counts: {} as Record<string, number> },
+  lastLevelUps: [] as number[],
+  lastChapters: [] as number[],
+  lastRaidXp: null as ProfileState['lastRaidXp'],
+});
+
+// ---------------------------------------------------------------------------
+// Selectors (pure; use with useProfile(selector) or getState())
+// ---------------------------------------------------------------------------
+
+type ProgressSlice = Pick<ProfileState, 'xp' | 'skills' | 'equipped' | 'stash' | 'campaign'>;
+export const selectLevel = (s: Pick<ProfileState, 'xp'>) => levelForXp(s.xp).level;
+export const selectSkillPoints = (s: Pick<ProfileState, 'xp' | 'skills'>) =>
+  Math.max(0, skillPointsForLevel(selectLevel(s)) - pointsSpent(s.skills));
+export const selectPerks = (s: Pick<ProfileState, 'skills'>) => perksFor(s.skills);
+/** Gear that can't be sold or traded: equipped weapon/shield/quick slots. */
+export const selectEquippedUids = (s: Pick<ProfileState, 'equipped'>) =>
+  [s.equipped.weapon, s.equipped.shield, ...s.equipped.quick].filter((u): u is string => !!u);
+export const selectCraftContext = (s: ProgressSlice) => ({
+  level: selectLevel(s),
+  ranks: s.skills,
+  perks: perksFor(s.skills),
+  benchTier: campaignBenchTier(s.campaign),
+  unlocks: campaignUnlocks(s.campaign),
+});
+
+/** XP gain → new xp, Scrip from level-ups, and the levels reached. */
+function gainXp(xp: number, scrip: number, amount: number) {
+  const next = xp + Math.max(0, Math.round(amount));
+  const ups = levelsGained(xp, next);
+  return { xp: next, scrip: scrip + ups.reduce((n, l) => n + levelReward(l).scrip, 0), levelUps: ups };
+}
+
+/** Apply a campaign event; grant newly completed chapters' items. */
+function withCampaign(state: Pick<ProfileState, 'campaign' | 'campaignClaimed' | 'stash'>, event: CampaignEvent) {
+  const campaign = recordEvent(state.campaign, event);
+  const fresh = newlyCompleted(campaign, state.campaignClaimed);
+  const stash = addItems(state.stash, fresh.flatMap((c) => c.reward.items ?? [])).list;
+  return {
+    campaign,
+    stash,
+    campaignClaimed: [...state.campaignClaimed, ...fresh.map((c) => c.n)],
+    chapters: fresh.map((c) => c.n),
+  };
+}
 
 export const useProfile = create<ProfileState>()(
   persist(
@@ -166,7 +282,8 @@ export const useProfile = create<ProfileState>()(
           .map((u) => find(u))
           .filter((x): x is ItemStack => !!x);
         const quick = equipped.quick.map((u) => find(u)).filter((x): x is ItemStack => !!x);
-        return { weapon, attachments, shield: find(equipped.shield), quick };
+        // NOTE: `perks` is part of the v2 Loadout (types.ts).
+        return { weapon, attachments, shield: find(equipped.shield), quick, perks: perksFor(get().skills) };
       },
 
       commitQuick: (items) => {
@@ -177,7 +294,8 @@ export const useProfile = create<ProfileState>()(
       },
 
       bankResult: (result) => {
-        const { stash, stats, equipped } = get();
+        const { stash, stats, equipped, xp, scrip } = get();
+        const v2 = result as RaidResult & RaidResultV2;
         // Never bank something twice (e.g. a stash item that was in the raid).
         const owned = new Set(stash.map((x) => x.uid));
         const fresh = result.banked.filter((b) => !owned.has(b.uid));
@@ -187,8 +305,24 @@ export const useProfile = create<ProfileState>()(
           .map((q) => merged.find((s) => s.uid === q.uid || (s.defId === q.defId && s.rarity === q.rarity))?.uid)
           .filter((u): u is string => !!u)
           .slice(0, QUICK_SLOTS);
+        // Signal (XP): the host's per-player total, plus the first-raid-of-the-day bonus
+        // (only this device knows when it last raided).
+        const today = dateKey();
+        const firstRaidBonus = get().lastRaidDay !== today ? XP.firstRaidToday : 0;
+        const earned = Math.max(0, Math.round(v2.xpEarned ?? 0));
+        const raidScrip = Math.max(0, Math.round(v2.scripEarned ?? 0));
+        const gained = gainXp(xp, scrip + raidScrip, earned + firstRaidBonus);
+        const camp = withCampaign(
+          { campaign: get().campaign, campaignClaimed: get().campaignClaimed, stash: merged },
+          {
+            type: 'raid',
+            extracted: result.extracted,
+            royaleWin: !!v2.won && (v2.mode === undefined || v2.mode === 'royale'),
+            bossDefeated: v2.bossDefeated,
+          },
+        );
         set({
-          stash: merged,
+          stash: camp.stash,
           equipped: { ...equipped, quick: Array.from(new Set(quick)) },
           stats: {
             raids: stats.raids + 1,
@@ -196,15 +330,125 @@ export const useProfile = create<ProfileState>()(
             takedowns: stats.takedowns + result.takedowns,
             bestScore: Math.max(stats.bestScore, result.score),
           },
+          xp: gained.xp,
+          scrip: gained.scrip,
+          lastLevelUps: gained.levelUps,
+          lastRaidDay: today,
+          lastRaidXp: { earned, firstRaidBonus, scrip: raidScrip },
+          campaign: camp.campaign,
+          campaignClaimed: camp.campaignClaimed,
+          lastChapters: camp.chapters,
         });
       },
+
+      learnSkill: (id) => {
+        const s = get();
+        const out = learn(s.skills, id, selectSkillPoints(s));
+        if ('error' in out) return { ok: false, error: out.error };
+        set({ skills: out.ranks, skillPointsSpent: pointsSpent(out.ranks) });
+        return { ok: true };
+      },
+
+      respecSkills: () => {
+        const { skills, scrip } = get();
+        if (pointsSpent(skills) === 0) return { ok: false, error: 'No skills to reset.' };
+        if (scrip < RESPEC_COST) return { ok: false, error: `Respec costs ${RESPEC_COST} Scrip.` };
+        set({ skills: {}, skillPointsSpent: 0, scrip: scrip - RESPEC_COST });
+        return { ok: true };
+      },
+
+      craft: (recipeId, targetUid) => {
+        const s = get();
+        const out = craftRecipe(s.stash, recipeId, { ...selectCraftContext(s), targetUid });
+        if ('error' in out) return { ok: false, error: out.error };
+        const gained = gainXp(s.xp, s.scrip, XP.craft);
+        const camp = withCampaign({ ...s, stash: out.stash }, { type: 'craft' });
+        set({
+          stash: camp.stash,
+          campaign: camp.campaign,
+          campaignClaimed: camp.campaignClaimed,
+          lastChapters: camp.chapters.length ? camp.chapters : s.lastChapters,
+          xp: gained.xp,
+          scrip: gained.scrip,
+          lastLevelUps: gained.levelUps.length ? gained.levelUps : s.lastLevelUps,
+        });
+        return { ok: true, crafted: out.crafted };
+      },
+
+      buy: (offerId, qty = 1) => {
+        const s = get();
+        const day = dateKey();
+        const counts = s.dailyDealsBought.day === day ? s.dailyDealsBought.counts : {};
+        const out = shopBuy({ stash: s.stash, scrip: s.scrip }, offerId, qty, { level: selectLevel(s), day, bought: counts });
+        if ('error' in out) return { ok: false, error: out.error };
+        const tracked = out.offer.limit !== undefined;
+        set({
+          stash: out.stash,
+          scrip: out.scrip,
+          dailyDealsBought: tracked ? { day, counts: { ...counts, [out.offer.id]: (counts[out.offer.id] ?? 0) + qty } } : s.dailyDealsBought,
+        });
+        return { ok: true };
+      },
+
+      sell: (itemUid, qty = 1) => {
+        const s = get();
+        const out = shopSell({ stash: s.stash, scrip: s.scrip }, itemUid, qty, selectEquippedUids(s));
+        if ('error' in out) return { ok: false, error: out.error };
+        set({ stash: out.stash, scrip: out.scrip });
+        return { ok: true, earned: out.earned };
+      },
+
+      applyTrade: (myOffer, theirOffer) => {
+        const s = get();
+        const problem = validateOffer(s.stash, s.scrip, myOffer, selectEquippedUids(s));
+        if (problem) return { ok: false, error: problem };
+        const out = applyTradeOffers(s.stash, s.scrip, myOffer, theirOffer);
+        if ('error' in out) return { ok: false, error: out.error };
+        const camp = withCampaign({ ...s, stash: out.stash }, { type: 'trade' });
+        set({
+          stash: camp.stash,
+          scrip: out.scrip,
+          campaign: camp.campaign,
+          campaignClaimed: camp.campaignClaimed,
+          lastChapters: camp.chapters.length ? camp.chapters : s.lastChapters,
+        });
+        return { ok: true };
+      },
+
+      recordCampaign: (event) => {
+        const camp = withCampaign(get(), event);
+        set({
+          stash: camp.stash,
+          campaign: camp.campaign,
+          campaignClaimed: camp.campaignClaimed,
+          lastChapters: camp.chapters.length ? camp.chapters : get().lastChapters,
+        });
+      },
+
+      clearDebriefFlags: () => set({ lastLevelUps: [], lastChapters: [], lastRaidXp: null }),
 
       reset: () => set({ ...initial(), prefs: get().prefs }),
     }),
     {
       name: 'larp-raiders-profile',
       storage: createJSONStorage(() => AsyncStorage),
-      version: 1,
+      version: 2,
+      // v1 → v2: keep stash/equipped/stats/prefs; add progression defaults.
+      migrate: (persisted, version) => {
+        const old = (persisted ?? {}) as Partial<ProfileState>;
+        if (version < 2) return { ...progressionDefaults(), ...old, prefs: { ...DEFAULT_PREFS, ...(old.prefs ?? {}) } };
+        return old;
+      },
+      // Fill any field a save is missing (e.g. added after this version).
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<ProfileState>;
+        return {
+          ...current,
+          ...p,
+          prefs: { ...DEFAULT_PREFS, ...(p.prefs ?? {}) },
+          campaign: { ...EMPTY_CAMPAIGN, ...(p.campaign ?? {}) },
+        };
+      },
     },
   ),
 );
