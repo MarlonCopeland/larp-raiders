@@ -10,6 +10,7 @@ import { useFx } from '../fx/store';
 import { Vec3 } from './anchor';
 import { onFrame } from './camera';
 import { glow } from './materials';
+import { MIN_SCALE, vecChanged } from './nativeSync';
 
 type Part = { p: Vec3; s: Vec3; m: 'metal' | 'dark' | 'wood' | 'accent' | 'skin' | 'ceramic' | 'glow'; sphere?: boolean };
 type Shape = { parts: Part[]; muzzle: Vec3; flash: number };
@@ -118,27 +119,39 @@ export function WeaponModel({ defId, rarity }: { defId: string | null; rarity: R
   const flash = useRef<any>(null);
   const shape = (defId && SHAPES[defId]) || fists;
 
-  useEffect(
-    () =>
-      onFrame((_dt, now) => {
-        if (!root.current) return;
-        const fx = useFx.getState();
-        const since = now - fx.muzzleAt;
-        const kick = since < 250 ? Math.exp(-since / 60) : 0;
-        const reloading = now < fx.reloadUntil;
-        const sway = Math.sin(now / 650) * 0.004;
-        const pos: Vec3 = [REST[0] + sway * 0.5, REST[1] + sway - (reloading ? 0.06 : 0), REST[2] + kick * 0.05];
-        const rot: Vec3 = [kick * 9 + (reloading ? -35 : 0), reloading ? 15 : 0, reloading ? 20 : 0];
+  useEffect(() => {
+    // Last values sent to native; only resend on a meaningful change.
+    let lastPos: Vec3 | null = null;
+    let lastRot: Vec3 | null = null;
+    let lastFlash = -1;
+    return onFrame((_dt, now) => {
+      if (!root.current) return;
+      const fx = useFx.getState();
+      const since = now - fx.muzzleAt;
+      const kick = since < 250 ? Math.exp(-since / 60) : 0;
+      const reloading = now < fx.reloadUntil;
+      const sway = Math.sin(now / 650) * 0.004;
+      const pos: Vec3 = [REST[0] + sway * 0.5, REST[1] + sway - (reloading ? 0.06 : 0), REST[2] + kick * 0.05];
+      const rot: Vec3 = [kick * 9 + (reloading ? -35 : 0), reloading ? 15 : 0, reloading ? 20 : 0];
+      if (vecChanged(lastPos, pos, 0.0003)) {
+        lastPos = pos;
         ViroGameLoopUtils.setPosition(root, pos);
+      }
+      if (vecChanged(lastRot, rot, 0.05)) {
+        lastRot = rot;
         ViroGameLoopUtils.setRotation(root, rot);
-        if (flash.current) {
-          const on = shape.flash > 0 && since < 55;
-          const s = on ? 1 + Math.random() * 0.4 : 0;
+      }
+      if (flash.current) {
+        const on = shape.flash > 0 && since < 55;
+        const s = on ? 1 + Math.random() * 0.4 : MIN_SCALE;
+        // While lit it flickers every frame; at rest send the hidden scale once.
+        if (on || lastFlash !== MIN_SCALE) {
+          lastFlash = s;
           ViroGameLoopUtils.setScale(flash, [s, s, s]);
         }
-      }),
-    [shape],
-  );
+      }
+    });
+  }, [shape]);
 
   const accent = glow(RARITY_INFO[rarity].color);
   const matFor = (m: Part['m']) =>
@@ -166,7 +179,7 @@ export function WeaponModel({ defId, rarity }: { defId: string | null; rarity: R
         ),
       )}
       {shape.flash > 0 && (
-        <ViroNode ref={flash} position={shape.muzzle} scale={[0, 0, 0]}>
+        <ViroNode ref={flash} position={shape.muzzle} scale={[MIN_SCALE, MIN_SCALE, MIN_SCALE]}>
           <ViroImage source={require('../../assets/fx/muzzle.png')} width={shape.flash * 2} height={shape.flash * 2} materials={['muzzleFlash']} />
         </ViroNode>
       )}

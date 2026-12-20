@@ -1,25 +1,37 @@
-# 🏴 Larp Raiders
+# 🏴 Larp Raiders: DEAD SIGNAL
 
-**An outdoor AR extraction game for families.** Mark out your yard (or park), and Larp Raiders
-scatters glowing loot chests around it in augmented reality. Team up, walk to the chests, fight
-off roaming Scrapbots, and reach the Lift Beacon to extract with your loot before time runs out.
+> *The lack of human connection became a problem for man and machine alike…* The silence
+> broadcast a **Dead Signal**, and the World Eaters heard it. The **Tinkerers** have answered the
+> call: they build, scavenge and play together to forge a **New Signal**.
 
-Built to get kids off the couch and into the yard. 🌳
+**An AR extraction game for families, played in your yard or your house.** Team up, walk to
+glowing caches, fight robots and alien invaders that burst out of the ground and walls, set traps,
+take down giant bosses, and extract with your loot.
 
-- 📍 **GPS play areas**: 15–150 m radius, centered wherever the host stands
-- 📦 **Tiered loot**: 5 rarities, chest types, and zones that get better toward the center
-- 🔫 **Weapons, attachments, shields, gadgets** with Mk I–IV upgrades
-- 🤖 **AI opponents** that roam, chase, and steal loot from chests
-- 👨‍👧 **Teams** (Ember vs Tide), up to 8 phones, everyone must be in the same area
-- 📷 **AR or Radar** view, plus a **Practice mode** with fake GPS for indoor testing
-- 🔊 **Sound & effects**: weapon sounds, bot alerts, hit markers, tracers, explosions, a 3D weapon
-  model, damage vignette with attacker direction
-- 🎒 **In-raid backpack**: use, equip, and drop what you find mid-raid
-- 🔒 **Kid-safe**: no accounts, chat, ads, or analytics
+Built to get kids off the couch and moving. 🌳
 
-See **[docs/SPEC.md](docs/SPEC.md)** for the full game design, and
-**[docs/HOUSE-RAID-SPEC.md](docs/HOUSE-RAID-SPEC.md)** for the planned indoor mode that places caches
-on real furniture.
+- 📍 **Yard Raids** (GPS, 15–150 m) and 🏠 **House Raids**: scan a home and caches land on real
+  floors, in corners and along walls (furniture detection needs an optional on-device model). iPhone and Android play together using a printed Home Base card.
+- 🎮 **5 modes**: Signal Run (extraction), **Last Signal** (battle royale with a shrinking Ion
+  Storm), Boss Hunt, Hold the Line (defense waves), Signal Heist (capture)
+- 👑 **3 bosses**: The Hollow King, Maw of the Deep, The Dead Signal, each with phases, weak
+  points and telegraphed attacks
+- 👾 **World Eater vanguard**: Burrowers (from the ground), Wallcrawlers (from walls), Spore Pods,
+  Leech Drones, Shades; plus hazards (Signal Static, Rifts, Sinkholes) and power-ups
+- 🧠 **Progression**: Signal Strength levels 1–30, a 15-skill tree (Engineer · Raider · Scout),
+  a 5-chapter campaign
+- 🛠️ **Workshop**: craft gadgets, traps (Snap Trap, Shock Mat, Tar Pit, Boom Barrel, Sentry
+  Turret, Signal Lure), meds and attachments; upgrade weapons Mk I–IV
+- 💱 **The Exchange** (shop with daily deals; in-game Scrip only, never real money) and the
+  **Trade Post** for swapping items with your crew
+- 📷 **AR**: player holo-tags, emergence effects, boss models, a 3D weapon, tracers, particles,
+  textured materials; plus a Radar view and Practice mode
+- 🔒 **Kid-safe**: no accounts, chat, ads, purchases, or analytics; scans stay on the phone
+
+See **[docs/SPEC-V2.md](docs/SPEC-V2.md)** for the v2 design (story, systems, modes, bosses),
+**[docs/SPEC.md](docs/SPEC.md)** for the v1 base game, and
+**[docs/HOUSE-RAID-SPEC.md](docs/HOUSE-RAID-SPEC.md)** for the original indoor-mode research.
+Before a device test, use **[docs/TESTING-V2.md](docs/TESTING-V2.md)**.
 
 ## Tech
 

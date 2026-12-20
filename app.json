@@ -3,7 +3,7 @@
     "name": "Larp Raiders",
     "slug": "larp-raiders",
     "owner": "mainquestgamesexpoorg",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "larpraiders",
@@ -13,7 +13,7 @@
       "bundleIdentifier": "com.mainquestgames.larpraiders",
       "supportsTablet": false,
       "infoPlist": {
-        "NSCameraUsageDescription": "Larp Raiders uses the camera to show loot chests and robots in augmented reality.",
+        "NSCameraUsageDescription": "Larp Raiders uses the camera to show treasure chests, robots and effects in augmented reality, and to scan your room so caches can be hidden on real floors and furniture. Camera images stay on your phone.",
         "NSLocationWhenInUseUsageDescription": "Larp Raiders uses your location to place loot chests around your play area and to find players near you.",
         "ITSAppUsesNonExemptEncryption": false,
         "UIRequiredDeviceCapabilities": [
@@ -64,7 +64,7 @@
           "provider": "none",
           "telemetry": false,
           "ios": {
-            "cameraUsagePermission": "Larp Raiders uses the camera to show loot chests and robots in augmented reality."
+            "cameraUsagePermission": "Larp Raiders uses the camera to show treasure chests, robots and effects in augmented reality, and to scan your room so caches can be hidden on real floors and furniture. Camera images stay on your phone."
           },
           "android": {
             "xRMode": [
@@ -81,7 +81,8 @@
           "enableBackgroundPlayback": false
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": false

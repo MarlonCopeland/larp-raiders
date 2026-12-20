@@ -1,8 +1,9 @@
 import { Vec2, clamp, dist, pointInRing } from './geo';
 import { CHEST_INFO, ChestKind, bestRarity, luckFor, rollChest } from './loot';
 import { Rng, createRng } from './rng';
-import { Bot, BotKind, Chest, RaidSettings, Team } from './types';
+import { Bot, BotKind, Chest, RaidSettings, Team, ZoneCircle } from './types';
 import { BOT_INFO, makeBot } from './bots';
+import { ExternalLayout } from './layout';
 
 export const MAP_TIERS = [
   { maxRadius: 20, name: 'Backyard Skirmish', tier: 1 },
@@ -59,6 +60,11 @@ export type GeneratedMap = {
   beacon: Vec2;
   targetBotCount: number;
   rngState: number;
+  /** Play-space radius actually used (house layouts bring their own). */
+  radius: number;
+  wallSpawns: { pos: Vec2; normal: Vec2 }[];
+  groundSpawns: Vec2[];
+  arena: ZoneCircle;
 };
 
 function placePoint(rng: Rng, ring: [number, number], radius: number, taken: Vec2[], spacing: number): Vec2 {
@@ -71,7 +77,12 @@ function placePoint(rng: Rng, ring: [number, number], radius: number, taken: Vec
   return pointInRing(rng.next, ring[0] * radius, ring[1] * radius);
 }
 
-export function generateMap(seed: number, settings: RaidSettings, playerCount: number): GeneratedMap {
+/**
+ * Build the map for a raid. With an ExternalLayout (House Raid) the chests, camps, beacon,
+ * bot spawns and emergence points come from the scanned house instead of the GPS circle.
+ */
+export function generateMap(seed: number, settings: RaidSettings, playerCount: number, layout?: ExternalLayout): GeneratedMap {
+  if (layout) return generateHouseMap(seed, settings, playerCount, layout);
   const rng = createRng(seed);
   const radius = clamp(settings.radius, MIN_RADIUS, MAX_RADIUS);
   const players = Math.max(1, playerCount);
@@ -140,6 +151,52 @@ export function generateMap(seed: number, settings: RaidSettings, playerCount: n
     beacon,
     targetBotCount,
     rngState: rng.state(),
+    radius,
+    wallSpawns: [],
+    groundSpawns: [],
+    arena: { center: { x: 0, y: 0 }, radius: radius * 0.35 },
+  };
+}
+
+function generateHouseMap(seed: number, settings: RaidSettings, playerCount: number, layout: ExternalLayout): GeneratedMap {
+  const rng = createRng(seed);
+  const radius = Math.max(3, layout.radius);
+  const players = Math.max(1, playerCount);
+  const threat = clamp(1 + Math.floor((players - 1) / 2) + (radius > 12 ? 1 : 0), 1, 3);
+  // Shuffle the planned spots, then take as many as the player count calls for.
+  const spots = [...layout.chestSpots];
+  for (let i = spots.length - 1; i > 0; i--) {
+    const j = Math.floor(rng.next() * (i + 1));
+    [spots[i], spots[j]] = [spots[j], spots[i]];
+  }
+  const count = Math.min(spots.length, chestCountFor(radius, players));
+  const chests: Chest[] = spots.slice(0, count).map((spot, i) => {
+    const zone = clamp(Math.round(spot.zone), 0, 2);
+    const kind = rng.weighted(KIND_WEIGHTS[zone]);
+    // Well-hidden spots roll a little luckier.
+    const items = rollChest(rng, kind, luckFor(zone, threat) + spot.hidden * 0.5);
+    return { id: `c${i}`, kind, pos: { ...spot.pos }, zone, items, rarity: bestRarity(items), opened: false };
+  });
+
+  const targetBotCount = clamp(threat + players - 1, 1, 6);
+  const bots: Bot[] = [];
+  const botSpots = layout.botSpawns.length ? layout.botSpawns : layout.groundSpawns.length ? layout.groundSpawns : [layout.arena.center];
+  while (bots.length < targetBotCount) {
+    bots.push(makeBot(`b${bots.length}`, pickBotKind(rng, threat), { ...rng.pick(botSpots) }, settings.difficulty));
+  }
+  return {
+    threat,
+    mapName: layout.name || 'House Raid',
+    chests,
+    bots,
+    camps: { ember: { ...layout.camps.ember }, tide: { ...layout.camps.tide } },
+    beacon: { ...layout.beacon },
+    targetBotCount,
+    rngState: rng.state(),
+    radius,
+    wallSpawns: layout.wallSpawns.map((w) => ({ pos: { ...w.pos }, normal: { ...w.normal } })),
+    groundSpawns: layout.groundSpawns.map((g) => ({ ...g })),
+    arena: { center: { ...layout.arena.center }, radius: layout.arena.radius },
   };
 }
 

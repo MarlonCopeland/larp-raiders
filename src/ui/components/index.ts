@@ -1,0 +1,24 @@
+/** DEAD SIGNAL component library (see src/ui/kit.tsx for the classic exports). */
+export { Background } from './Background';
+export { Badge, Divider, Kicker, SectionHeader, StatPill } from './Bits';
+export { ChamferPanel, resolveCorners } from './ChamferPanel';
+export type { ChamferPanelProps, CornerPreset, CornerSet } from './ChamferPanel';
+export { alpha } from './color';
+export { HoloButton, KIND_STYLE } from './HoloButton';
+export type { HoloButtonProps, HoloKind } from './HoloButton';
+export { HubTile } from './HubTile';
+export { LevelBadge } from './LevelBadge';
+export { MODE_FACTS, MODE_ORDER, ModeCard } from './ModeCard';
+export { NarratorLine } from './NarratorLine';
+export { ProgressBar } from './ProgressBar';
+export type { ProgressBarProps } from './ProgressBar';
+export { bossUnlockLevel, modeUnlockLevel, readProfileView, useProfileView } from './profileView';
+export type { ProfileView } from './profileView';
+export { Sheet } from './Sheet';
+export { SignalWave } from './SignalWave';
+export { TabBar } from './TabBar';
+export type { TabDef } from './TabBar';
+export { TopBar } from './TopBar';
+export { ToggleRow } from './ToggleRow';
+export { TRADE_REACTIONS, TradePanel } from './TradePanel';
+export type { TradePanelProps, TradeReaction } from './TradePanel';
