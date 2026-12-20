@@ -215,6 +215,21 @@ function distToLine(p: Vec2, o: Vec2, angle: number, length: number): number {
   return Math.hypot(p.x - (o.x + dx * t), p.y - (o.y + dy * t));
 }
 
+/** Degrees the Dead Signal's beam sweeps in phases 2–3. */
+export const BEAM_SWEEP_DEG = 70;
+
+/** Is `p` hit by a beam telegraph (straight line, or the arc a sweeping beam covers)? */
+export function inBeam(p: Vec2, t: Telegraph): boolean {
+  const L = t.length ?? 14;
+  const half = (t.width ?? 1.6) / 2;
+  if (!t.sweep) return distToLine(p, t.pos, t.angle ?? 0, L) <= half;
+  const d = Math.hypot(p.x - t.pos.x, p.y - t.pos.y);
+  if (d > L + half) return false;
+  if (d <= half) return true;
+  const off = Math.abs(((bearingDeg(t.pos, p) - (t.angle ?? 0) + 540) % 360) - 180);
+  return off <= t.sweep / 2 + (Math.atan(half / d) * 180) / Math.PI;
+}
+
 /** Advance the boss. Called every tick by raid.ts. */
 export function tickBoss(s: RaidState, now: number, dt: number, rng: Rng) {
   const b = s.boss;
@@ -363,7 +378,9 @@ function startAttack(s: RaidState, b: Boss, now: number, rng: Rng) {
   }
   const victim = rng.pick(players);
   const angle = bearingDeg(b.pos, victim.pos);
-  telegraph(s, b, 'beam', { kind: 'line', pos: { ...b.pos }, angle, length: 14, width: 1.6, at: now + 1800 }, now);
+  // Phase 1 fires straight at someone; later phases sweep the beam across an arc.
+  const sweep = b.phase >= 2 ? BEAM_SWEEP_DEG : 0;
+  telegraph(s, b, 'beam', { kind: 'line', pos: { ...b.pos }, angle, length: 14, width: 1.6, sweep, at: now + 1800 + (sweep ? 400 : 0) }, now);
 }
 
 function resolveAttack(s: RaidState, b: Boss, now: number, _rng: Rng) {
@@ -377,7 +394,7 @@ function resolveAttack(s: RaidState, b: Boss, now: number, _rng: Rng) {
     for (const target of t.targets ?? [t.pos]) for (const p of players) if (dist(p.pos, target) <= (t.radius ?? 1.5)) hit.set(p.id, p);
     landed(s, b, [...hit.values()], 12, now);
   } else if (b.attack === 'beam') {
-    landed(s, b, players.filter((p) => distToLine(p.pos, t.pos, t.angle ?? 0, t.length ?? 14) <= (t.width ?? 1.6) / 2), 20, now);
+    landed(s, b, players.filter((p) => inBeam(p.pos, t)), 20, now);
     if (b.phase === 3) {
       // The core opens after every sweep.
       b.weakOpen = true;

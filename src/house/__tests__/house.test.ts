@@ -388,6 +388,51 @@ describe('planHouseRaid', () => {
   });
 });
 
+describe('planHouseRaid: host edits', () => {
+  const map = house();
+  const base = planHouseRaid(map, { seed: 1234, players: 3 });
+  const inRect = (p: { x: number; y: number }, x0: number, y0: number, x1: number, y1: number) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+
+  it('always includes manual caches on playable floor and drops ones off it', () => {
+    const spot = { x: 1.5, y: 3.2 }; // bedroom floor
+    const bath = map.rooms.find((r) => r.excluded)!.centroid; // switched-off room
+    const edited = { ...map, manualCaches: [spot, bath, { x: 50, y: 50 }] };
+    const p = planHouseRaid(edited, { seed: 1234, players: 3 });
+    const hit = p.chestSpots.find((s) => Math.hypot(s.pos.x - spot.x, s.pos.y - spot.y) < 0.01);
+    expect(hit?.reason).toMatch(/placed by the host/);
+    expect(p.chestSpots.some((s) => Math.hypot(s.pos.x - bath.x, s.pos.y - bath.y) < 0.01)).toBe(false);
+    expect(p.chestSpots.some((s) => s.pos.x > 40)).toBe(false);
+    // Even when they exceed the requested count.
+    const many = { ...map, manualCaches: [spot, { x: 7, y: 3.3 }, { x: 0, y: 0.5 }] };
+    expect(planHouseRaid(many, { seed: 1, players: 1, chests: 1 }).chestSpots.length).toBe(3);
+  });
+
+  it('keeps caches and spawns out of host no-go rectangles', () => {
+    const [x0, y0, x1, y1] = [-1, -1, 4, 1.5];
+    const rect = [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ];
+    const edited = { ...map, noGo: [...map.noGo, { outline: rect, reason: 'user' as const }], manualCaches: [{ x: 1, y: 0 }] };
+    const p = planHouseRaid(edited, { seed: 1234, players: 3 });
+    expect(p.chestSpots.length).toBeGreaterThan(0);
+    for (const s of p.chestSpots) expect(inRect(s.pos, x0, y0, x1, y1)).toBe(false);
+    for (const s of [...p.botSpawns, ...p.groundSpawns, ...p.wallSpawns.map((w) => w.pos), p.beacon, p.camps.ember, p.camps.tide])
+      expect(inRect(s, x0 + 0.01, y0 + 0.01, x1 - 0.01, y1 - 0.01)).toBe(false);
+  });
+
+  it('never re-places a removed cache spot, and round-trips edits through packing', () => {
+    const gone = base.chestSpots.slice(0, 2).map((s) => s.pos);
+    const edited = { ...map, removedCaches: gone, manualCaches: [{ x: 1.5, y: 3.2 }] };
+    const p = planHouseRaid(edited, { seed: 1234, players: 3 });
+    for (const g of gone) for (const s of p.chestSpots) expect(Math.hypot(s.pos.x - g.x, s.pos.y - g.y)).toBeGreaterThanOrEqual(0.6);
+    const { packHouse, unpackHouse } = require('../pipeline');
+    expect(unpackHouse(JSON.parse(JSON.stringify(packHouse(edited))))).toEqual(edited);
+  });
+});
+
 describe('lobby packing', () => {
   it('packs a HouseMap and layout for the wire and restores them exactly', () => {
     const { packHouse, unpackHouse, packLayout, unpackLayout, planForRaid } = require('../pipeline');

@@ -24,6 +24,8 @@ export const WALL_CLEARANCE = 0.3;
 export const DOOR_CLEARANCE = 0.6;
 export const CAMP_KEEPOUT = 1.2;
 export const SPAWN_KEEPOUT = 2.0;
+/** A removed cache spot blocks auto caches within this distance (m). */
+export const REMOVED_RADIUS = 0.6;
 
 /** Caches for a house: about one per 8 m² of playable floor plus one per two players, 4–20. */
 export function houseChestCount(area: number, players: number): number {
@@ -107,6 +109,8 @@ function buildCtx(map: HouseMap): Ctx {
 }
 
 const at = (ctx: Ctx, p: Vec2) => cellIndex(ctx.grid, p);
+
+const inNoGo = (map: HouseMap, p: Vec2) => map.noGo.some((z) => pointInPolygon(p, z.outline));
 
 function okOpen(ctx: Ctx, p: Vec2): boolean {
   const i = at(ctx, p);
@@ -352,6 +356,7 @@ function wallSpawns(ctx: Ctx, rng: Rng, avoid: Vec2[]): { pos: Vec2; normal: Vec
   for (const c of [...scanned, ...edge]) {
     if (out.length >= 12) break;
     if (avoid.some((a) => d2(a, c.pos) < SPAWN_KEEPOUT)) continue;
+    if (inNoGo(ctx.map, c.pos)) continue;
     if (out.some((q) => d2(q.pos, c.pos) < 2)) continue;
     out.push({ pos: round(c.pos), normal: { x: round3(c.normal.x), y: round3(c.normal.y) } });
   }
@@ -374,13 +379,23 @@ export function planHouseRaid(map: HouseMap, opts: PlanOptions): ExternalLayout 
   const campList = [camps.ember, camps.tide];
 
   // ---- Caches ----
-  const want = opts.chests ?? houseChestCount(usableArea(map), opts.players);
+  // Host-placed caches come first and always count (if they're on playable floor).
+  const manual: Candidate[] = [];
+  for (const p of map.manualCaches ?? []) {
+    const i = at(ctx, p);
+    if (i < 0 || !ctx.allowed[i] || inNoGo(map, p) || manual.some((m) => d2(m.pos, p) < 0.25)) continue;
+    const r = ctx.roomOf[i];
+    manual.push({ pos: { ...p }, hidden: 0.5, reason: `placed by the host in ${roomRef(map.rooms[r])}`, height: 0, room: r });
+  }
+  const removed = map.removedCaches ?? [];
+  const want = Math.max(manual.length, opts.chests ?? houseChestCount(usableArea(map), opts.players));
   const cands = generateCandidates(ctx, rng)
     .filter((c) => !campList.some((p) => d2(p, c.pos) < CAMP_KEEPOUT) && d2(beacon, c.pos) >= 1)
+    .filter((c) => !removed.some((p) => d2(p, c.pos) < REMOVED_RADIUS) && !inNoGo(map, c.pos))
     .map((c) => ({ c, score: c.hidden * 0.6 + rng.next() * 0.4 }));
   cands.sort((a, b) => b.score - a.score);
 
-  const picked: Candidate[] = [];
+  const picked: Candidate[] = [...manual];
   const usedObjects = new Set<string>();
   const tryPick = (c: Candidate, spacing: number) => {
     if (c.objectId && usedObjects.has(c.objectId)) return false;

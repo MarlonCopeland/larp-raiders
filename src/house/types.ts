@@ -24,7 +24,7 @@ export type ObjectKind =
   | 'stairs'
   | 'other';
 export type SurfaceKind = 'floor' | 'table' | 'seat' | 'shelf' | 'bed';
-export type NoGoReason = 'stairs' | 'stove' | 'fireplace' | 'bathroom' | 'parent';
+export type NoGoReason = 'stairs' | 'stove' | 'fireplace' | 'bathroom' | 'parent' | 'user';
 
 // ---------------------------------------------------------------------------
 // Raw observations (what the scan collects, already converted to the room frame)
@@ -109,7 +109,12 @@ export type HouseMap = {
   surfaces: HouseSurface[];
   walls: HouseWall[];
   objects: HouseObject[];
+  /** Default zones from the scan plus host-drawn rectangles (reason 'user'). */
   noGo: NoGoZone[];
+  /** Host-placed caches (review screen): always used by the planner when on playable floor. */
+  manualCaches?: Vec2[];
+  /** Planner spots the host removed: no auto cache within REMOVED_RADIUS of these. */
+  removedCaches?: Vec2[];
   /** 0.25 m occupancy: '1' = blocked (off-floor, wall or furniture). */
   grid: WalkGrid;
   /**

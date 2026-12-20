@@ -260,6 +260,8 @@ export type Telegraph = {
   angle?: number;
   length?: number;
   width?: number;
+  /** Line: the beam sweeps this many degrees, centered on `angle` (Dead Signal phase 2+). */
+  sweep?: number;
   /** Extra targets (Junk Volley). */
   targets?: Vec2[];
   /** Host time the attack lands. */

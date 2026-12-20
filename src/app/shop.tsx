@@ -4,7 +4,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { playSound } from '../fx/sound';
 import { useShallow } from 'zustand/react/shallow';
 import { ItemStack, RARITY_INFO, getItem, itemLabel } from '../game/items';
-import { BUNDLES, PERMANENT_STOCK, ShopOffer, dailyDeals, dateKey, sellValue } from '../game/shop';
+import { BUNDLES, PERMANENT_STOCK, ShopOffer, dailyDeals, dateKey, offerUnlocked, sellValue } from '../game/shop';
+import { campaignUnlocks } from '../game/campaign';
 import { selectEquippedUids, selectLevel, useProfile } from '../state/profile';
 import { Badge, Body, Button, ChamferPanel, H2, NarratorLine, Screen, StatPill, TabBar, TopBar, alpha } from '../ui/kit';
 import { FONT, SPACE, T } from '../ui/theme';
@@ -47,12 +48,14 @@ export default function Exchange() {
     }
   };
 
+  const campaign = useProfile((s) => s.campaign);
+  const unlocks = useMemo(() => campaignUnlocks(campaign), [campaign]);
   const offerCard = (o: ShopOffer) => {
     const first = o.items[0];
     const rarity = first ? first.rarity : 'common';
     const color = o.kind === 'bundle' ? T.amber : RARITY_INFO[rarity].color;
     const soldOut = o.limit !== undefined && (counts[o.id] ?? 0) >= o.limit;
-    const locked = level < o.minLevel;
+    const locked = !offerUnlocked(o, level, unlocks);
     const poor = scrip < o.price;
     return (
       <ChamferPanel key={o.id} edge={soldOut || locked ? T.line : alpha(color, 0.8)} glow={o.kind !== 'permanent' && !soldOut && !locked} cut={12} padding={SPACE.md} style={{ marginVertical: 5, opacity: soldOut ? 0.55 : 1 }}>

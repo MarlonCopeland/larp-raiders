@@ -111,6 +111,11 @@ const bundle = (id: string, label: string, icon: string, minLevel: number, price
 
 const item = (defId: string, qty: number, tier = 1): RolledItem => ({ defId, rarity: getItem(defId).rarity, tier, qty });
 
+/** An offer is open at its level, or earlier if the campaign unlocked it ('bundle:<id>'). */
+export function offerUnlocked(offer: ShopOffer, level: number, unlocks: readonly string[] = []): boolean {
+  return level >= offer.minLevel || (offer.kind === 'bundle' && unlocks.includes(`bundle:${offer.id.replace(/^bundle:/, '')}`));
+}
+
 /** Quartermaster offers, unlocked by level. */
 export const BUNDLES: ShopOffer[] = [
   bundle('trap_starter', 'Trap Starter', '🪤', 2, 300, [item('snap_trap', 3), item('shock_mat', 2)]),
@@ -182,6 +187,8 @@ export type BuyContext = {
   day?: string;
   /** How many times each offer id was bought (today, for deals). */
   bought?: Record<string, number>;
+  /** Campaign unlock keys (e.g. 'bundle:trap_starter' opens that bundle before its level). */
+  unlocks?: readonly string[];
   makeId?: () => string;
 };
 
@@ -198,7 +205,7 @@ export function buy(
   const offer = findOffer(offerIdOrDefId, day);
   if (!offer) return { error: 'That isn’t for sale.' };
   if (offer.kind === 'deal' && !offer.id.startsWith(`deal:${day}:`)) return { error: 'That deal has ended.' };
-  if ((ctx.level ?? 1) < offer.minLevel) return { error: `Unlocks at level ${offer.minLevel}.` };
+  if (!offerUnlocked(offer, ctx.level ?? 1, ctx.unlocks)) return { error: `Unlocks at level ${offer.minLevel}.` };
   if (offer.limit !== undefined && (ctx.bought?.[offer.id] ?? 0) + qty > offer.limit) return { error: 'Sold out.' };
   const spent = offer.price * qty;
   if (!Number.isInteger(state.scrip) || state.scrip < spent) return { error: 'Not enough Scrip.' };

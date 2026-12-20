@@ -59,16 +59,47 @@ function LineTelegraph({ t, start, end, pl, color }: { t: Telegraph; start: numb
   const fill = useRef<any>(null);
   const L = t.length ?? 14;
   const W = t.width ?? 1.6;
-  useTimeline(start, end, (k) => ViroGameLoopUtils.setScale(fill, [1, 1, Math.max(0.02, k)]), [end]);
+  const sweep = t.sweep ?? 0;
   const yaw = yawToward(pl.dir(bearingVec(t.angle ?? 0)));
+  // Sweeping beam: the line swings from one edge of the arc to the other while it charges.
+  const yawA = yawToward(pl.dir(bearingVec((t.angle ?? 0) - sweep / 2)));
+  const yawB = yawToward(pl.dir(bearingVec((t.angle ?? 0) + sweep / 2)));
+  const span = ((yawB - yawA + 540) % 360) - 180;
+  const turn = useRef<any>(null);
+  useTimeline(
+    start,
+    end,
+    (k) => {
+      ViroGameLoopUtils.setScale(fill, [1, 1, Math.max(0.02, k)]);
+      if (sweep) ViroGameLoopUtils.setRotation(turn, [0, yawA + span * k, 0]);
+    },
+    [end, sweep],
+  );
   return (
-    <ViroNode position={pl.place(t.pos, 0.03)} rotation={[0, yaw, 0]}>
+    <ViroNode position={pl.place(t.pos, 0.03)}>
+      {sweep ? (
+        <>
+          <EdgeRay yaw={yawA} L={L} color={color} />
+          <EdgeRay yaw={yawB} L={L} color={color} />
+        </>
+      ) : null}
+      <ViroNode ref={turn} rotation={[0, sweep ? yawA : yaw, 0]}>
       <ViroQuad position={[0, 0, L / 2]} rotation={[-90, 0, 0]} width={W} height={L} materials={[decal('telegraph', '#FFFFFF', 0.55, true)]} animation={{ name: 'throb', run: true, loop: true }} />
       <ViroNode ref={fill} scale={[1, 1, 0.02]}>
         <ViroQuad position={[0, 0.01, L / 2]} rotation={[-90, 0, 0]} width={W * 0.9} height={L} materials={['m_telegraphFill']} />
       </ViroNode>
       <ViroBox position={[-W / 2, 0.02, L / 2]} width={0.05} height={0.01} length={L} materials={[glow(color)]} />
       <ViroBox position={[W / 2, 0.02, L / 2]} width={0.05} height={0.01} length={L} materials={[glow(color)]} />
+      </ViroNode>
+    </ViroNode>
+  );
+}
+
+/** Faint edge of a sweeping beam's arc. */
+function EdgeRay({ yaw, L, color }: { yaw: number; L: number; color: string }) {
+  return (
+    <ViroNode rotation={[0, yaw, 0]}>
+      <ViroBox position={[0, 0.02, L / 2]} width={0.04} height={0.01} length={L} materials={[glow(color, 0.4)]} />
     </ViroNode>
   );
 }

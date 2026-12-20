@@ -1,21 +1,40 @@
 /**
  * House review: top-down map with planned caches (and why each is there), room list with
- * exclude toggles & rename, Save, Re-plan, Forget. With no draft and no `id`, lists saved houses.
+ * exclude toggles & rename, Save, Re-plan, Forget. Manual tools (SPEC-V2 §8 step 8): drop /
+ * remove caches and draw / remove no-go rectangles on the map, with Undo. With no draft and no `id`, lists saved houses.
  *   /house-review            → the draft from house-scan (or the saved-houses list)
  *   /house-review?id=<id>    → a saved house
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import type { Vec2 } from '../game/geo';
 import { HouseMapView, ROOM_COLORS, ZONE_COLORS } from '../house/HouseMapView';
 import { houseSeed, planForRaid } from '../house/pipeline';
+import { pointInPolygon } from '../house/geom';
+import { roomAt } from '../house/planner';
 import { useHouseDraft, useHouses } from '../house/store';
 import { HouseMap, HouseRoom } from '../house/types';
 import { usableArea } from '../house/understand';
-import { Body, Button, Card, H2, Screen, Title } from '../ui/kit';
+import { Body, Button, Card, Chips, H2, Screen, Title } from '../ui/kit';
 import { T } from '../ui/theme';
 
 const ZONE_NAME = ['Open', 'Tucked', 'Hidden'];
+
+type EditMode = 'view' | 'caches' | 'nogo';
+const MODES: readonly EditMode[] = ['view', 'caches', 'nogo'];
+const MODE_LABEL: Record<EditMode, string> = { view: 'View', caches: 'Caches', nogo: 'No-go' };
+const MODE_HINT: Record<EditMode, string> = {
+  view: 'Tap a pin to see where the cache goes.',
+  caches: 'Tap the floor to drop a cache. Tap a pin to remove it.',
+  nogo: 'Drag on the map to draw a no-go zone. Tap one you drew to remove it.',
+};
+/** Smallest no-go rectangle side (m); smaller drags are ignored. */
+const MIN_NOGO = 0.3;
+
+/** The part of the map the manual tools change (snapshotted for Undo). */
+type ManualEdits = Pick<HouseMap, 'manualCaches' | 'removedCaches' | 'noGo'>;
+const near = (a: Vec2, b: Vec2, d: number) => Math.hypot(a.x - b.x, a.y - b.y) < d;
 
 export default function HouseReview() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -60,7 +79,10 @@ function SavedList({ houses }: { houses: HouseMap[] }) {
 }
 
 function Review({ map }: { map: HouseMap }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const [mode, setMode] = useState<EditMode>('view');
+  const [history, setHistory] = useState<ManualEdits[]>([]);
+  const [note, setNote] = useState<string | null>(null);
   const draft = useHouseDraft();
   const save = useHouses((s) => s.save);
   const [name, setName] = useState(map.name);
@@ -84,6 +106,69 @@ function Review({ map }: { map: HouseMap }) {
     useHouseDraft.getState().setDraft({ seed, layout: planForRaid(map, { seed, players: 4 }) });
     setSelected(null);
   };
+  // ---- Manual tools ----
+  const applyEdits = (patch: Partial<ManualEdits>, record = true) => {
+    if (record) setHistory((h) => [...h.slice(-29), { manualCaches: map.manualCaches, removedCaches: map.removedCaches, noGo: map.noGo }]);
+    const next = { ...map, ...patch };
+    useHouseDraft.getState().setDraft({ map: next, layout: planForRaid(next, { seed: draft.seed, players: 4 }) });
+    setSelected(null);
+    setNote(null);
+  };
+  const undo = () => {
+    const last = history[history.length - 1];
+    if (!last) return;
+    setHistory((h) => h.slice(0, -1));
+    applyEdits(last, false);
+  };
+  const onMapPress = (p: Vec2, tol: number) => {
+    const manual = map.manualCaches ?? [];
+    const removed = map.removedCaches ?? [];
+    if (mode === 'caches') {
+      const hit = layout?.chestSpots.find((c) => near(c.pos, p, tol));
+      if (hit) {
+        const own = manual.find((m) => near(m, hit.pos, 0.05));
+        if (own) applyEdits({ manualCaches: manual.filter((m) => m !== own) });
+        else applyEdits({ removedCaches: [...removed, { ...hit.pos }] });
+        return;
+      }
+      const room = roomAt(map, p);
+      if (!room || room.excluded || map.noGo.some((z) => pointInPolygon(p, z.outline))) {
+        setNote("Caches can only go on playable floor (not in a switched-off room or no-go zone).");
+        return;
+      }
+      const at = { x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 };
+      applyEdits({ manualCaches: [...manual, at], removedCaches: removed.filter((r) => !near(r, at, 0.6)) });
+    } else if (mode === 'nogo') {
+      // Topmost (last drawn) host zone under the finger.
+      for (let i = map.noGo.length - 1; i >= 0; i--) {
+        const z = map.noGo[i];
+        if (z.reason === 'user' && pointInPolygon(p, z.outline)) {
+          applyEdits({ noGo: map.noGo.filter((_, j) => j !== i) });
+          return;
+        }
+      }
+      if (map.noGo.some((z) => pointInPolygon(p, z.outline))) setNote('That zone came from the scan and stays. Switch the room off to block more.');
+    }
+  };
+  const onMapDrag = (a: Vec2, b: Vec2) => {
+    const x0 = Math.min(a.x, b.x);
+    const x1 = Math.max(a.x, b.x);
+    const y0 = Math.min(a.y, b.y);
+    const y1 = Math.max(a.y, b.y);
+    if (x1 - x0 < MIN_NOGO || y1 - y0 < MIN_NOGO) {
+      setNote('Too small: drag a bigger box.');
+      return;
+    }
+    const r = (v: number) => Math.round(v * 100) / 100;
+    const outline = [
+      { x: r(x0), y: r(y0) },
+      { x: r(x1), y: r(y0) },
+      { x: r(x1), y: r(y1) },
+      { x: r(x0), y: r(y1) },
+    ];
+    applyEdits({ noGo: [...map.noGo, { outline, reason: 'user' }] });
+  };
+
   const onSave = () => {
     const next = { ...map, name: name.trim() || 'Our House' };
     save(next);
@@ -107,8 +192,38 @@ function Review({ map }: { map: HouseMap }) {
   const sel = selected != null ? layout?.chestSpots[selected] : null;
   const area = useMemo(() => usableArea(map), [map]);
 
+  const editing = mode !== 'view';
+  const editor = (
+    <View>
+      <View style={styles.toolbar}>
+        <View style={{ flex: 1 }}>
+          <Chips options={MODES} value={mode} onChange={(m) => {
+              setMode(m);
+              setNote(null);
+              setSelected(null);
+            }} label={(m) => MODE_LABEL[m]} />
+        </View>
+        <Button label="Undo" kind="secondary" small disabled={history.length === 0} onPress={undo} />
+      </View>
+      <Text style={[styles.hint, note ? { color: T.amber } : null]}>{note ?? MODE_HINT[mode]}</Text>
+      <HouseMapView
+        map={map}
+        layout={layout}
+        width={width - 40}
+        maxHeight={editing ? Math.max(220, height * 0.45) : 520}
+        selectedChest={selected}
+        onSelectChest={setSelected}
+        editMode={mode}
+        onMapPress={onMapPress}
+        onMapDrag={onMapDrag}
+      />
+    </View>
+  );
+
   return (
     <Screen
+      // While editing, the map is pinned above the scroll area so drags draw instead of scrolling.
+      header={editing ? editor : undefined}
       footer={
         <View style={styles.footer}>
           <Button label="Re-plan" kind="secondary" onPress={replan} style={{ flex: 1 }} />
@@ -120,7 +235,7 @@ function Review({ map }: { map: HouseMap }) {
         {map.name}
       </Title>
 
-      <HouseMapView map={map} layout={layout} width={width - 40} selectedChest={selected} onSelectChest={setSelected} />
+      {editing ? null : editor}
       <View style={styles.legend}>
         {ZONE_NAME.map((z, i) => (
           <View key={z} style={styles.legendItem}>
@@ -142,11 +257,7 @@ function Review({ map }: { map: HouseMap }) {
             {ZONE_NAME[sel.zone]} · {sel.height > 0 ? `${sel.height.toFixed(2)} m up` : 'on the floor'}
           </Text>
         </Card>
-      ) : (
-        <Body dim style={{ marginTop: 8 }}>
-          Tap a pin to see where the cache goes.
-        </Body>
-      )}
+      ) : null}
 
       <H2>Name</H2>
       <TextInput value={name} onChangeText={setName} placeholder="Our House" placeholderTextColor={T.faint} style={styles.input} maxLength={32} />
@@ -203,6 +314,8 @@ function Review({ map }: { map: HouseMap }) {
 
 const styles = StyleSheet.create({
   footer: { flexDirection: 'row', gap: 10 },
+  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  hint: { color: T.dim, fontSize: 12, marginVertical: 6 },
   houseName: { color: T.text, fontSize: 17, fontWeight: '800' },
   small: { color: T.dim, fontSize: 12 },
   reason: { color: T.text, fontSize: 15, fontWeight: '700' },

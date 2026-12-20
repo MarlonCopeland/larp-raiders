@@ -28,7 +28,8 @@ import {
 import { processEmergences, tickAmbientEmergence } from './emergence';
 import { LatLon, Vec2, angleDiffDeg, bearingDeg, dist, pointInRing } from './geo';
 import { damageHazard, tickHazards } from './hazards';
-import { ItemStack, getItem, isAttachment, isWeapon, itemLabel } from './items';
+import { ItemStack, RARITIES, getItem, isAttachment, isWeapon, itemLabel } from './items';
+import { LUCK_PER_RANK } from './progression';
 import { addItems, removeItem, totalPoints } from './inventory';
 import { ExternalLayout } from './layout';
 import { CHEST_INFO, SCRAP_LABEL, bonusMaterial } from './loot';
@@ -290,7 +291,8 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
     case 'join': {
       if (s.phase !== 'lobby') return prev;
       if (Math.hypot(intent.pos.x, intent.pos.y) > s.settings.radius + JOIN_SLACK) return prev;
-      if (!me && Object.keys(s.players).length >= 8) return prev;
+      // Yards fit up to 8 Tinkerers; a house fits 6 (spec §7).
+      if (!me && Object.keys(s.players).length >= (s.settings.mapKind === 'house' ? 6 : 8)) return prev;
       // Don't trust client-supplied numbers blindly: clamp level and perks to what the skill tree can give.
       const level = Number.isFinite(intent.level) ? Math.max(1, Math.min(30, Math.round(intent.level!))) : 1;
       const loadout = { ...intent.loadout, perks: sanitizePerks(intent.loadout.perks) };
@@ -350,8 +352,15 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       // Scrap Sense: maybe a bonus material (chests are pre-rolled, so it's rolled on open).
       const rng = createRng(s.rngState);
       const bonus = chest.kind === 'scrap' ? null : bonusMaterial(rng, perksOf(me).bonusMaterialChance);
+      // Lucky Find: each item may come out one rarity higher (5% per rank).
+      const luckyChance = (perksOf(me).luckBonus / LUCK_PER_RANK) * 0.05;
+      const rolled = chest.items.map((it) => {
+        const r = RARITIES.indexOf(it.rarity);
+        if (luckyChance <= 0 || r < 0 || r >= RARITIES.length - 1 || rng.next() >= luckyChance) return it;
+        return { ...it, rarity: RARITIES[r + 1] };
+      });
       s.rngState = rng.state();
-      const loot = bonus ? [...chest.items, bonus] : chest.items;
+      const loot = bonus ? [...rolled, bonus] : rolled;
       const { list, overflow } = addItems(me.backpack, loot, backpackSlots(me));
       me.backpack = list;
       chest.opened = true;

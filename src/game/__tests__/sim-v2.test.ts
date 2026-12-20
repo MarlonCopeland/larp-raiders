@@ -402,3 +402,16 @@ describe('hold the line: field turrets', () => {
     expect(s.events.some((e) => e.kind === 'trapPlaced' && e.trapKind === 'turret')).toBe(true);
   });
 });
+
+describe('dead signal beam sweep', () => {
+  it('a sweeping beam hits anyone inside its arc but not outside it', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { inBeam } = require('../bosses');
+    const t = { kind: 'line' as const, pos: { x: 0, y: 0 }, angle: 0, length: 14, width: 1.6, sweep: 70, at: 0 };
+    expect(inBeam({ x: 0, y: 8 }, t)).toBe(true); // dead ahead (north)
+    expect(inBeam({ x: 4, y: 8 }, t)).toBe(true); // ~27° off, inside the 35° half-arc
+    expect(inBeam({ x: 8, y: 2 }, t)).toBe(false); // ~76° off
+    expect(inBeam({ x: 0, y: 16 }, t)).toBe(false); // beyond its length
+    expect(inBeam({ x: 4, y: 8 }, { ...t, sweep: 0 })).toBe(false); // a straight beam misses
+  });
+});
