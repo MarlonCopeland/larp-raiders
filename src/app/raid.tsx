@@ -40,6 +40,7 @@ import { BuffsRow, ReviveRing, StatusOverlay, reviveInfo } from '../ui/hud/Statu
 import { Toasts, useEventToasts } from '../ui/hud/Toasts';
 import { TrapButton } from '../ui/hud/TrapPicker';
 import { Coach } from '../ui/hud/Coach';
+import { StoryFlash } from '../ui/hud/StoryFlash';
 import { Radar } from '../ui/Radar';
 import { RaidInventory } from '../ui/RaidInventory';
 import { FONT, T } from '../ui/theme';
@@ -425,6 +426,7 @@ export default function RaidScreen() {
       <Coach raid={raid} me={me} now={now} firstRaids={firstRaids} />
       {revive && <ReviveRing info={revive} />}
       <Banners />
+      <StoryFlash startedAt={raid.startedAt} />
       {isHouse && <AlignOverlay compact={house.aligned} />}
       <RaidInventory visible={packOpen} onClose={() => setPackOpen(false)} me={me} />
     </View>

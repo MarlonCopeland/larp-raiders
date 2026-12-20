@@ -22,6 +22,7 @@ import {
   ToggleRow,
   useProfileView,
 } from '../ui/kit';
+import { CrewBanner, TitleLine, useMyFlair } from '../ui/hud/Flair';
 import { FONT, SPACE, T } from '../ui/theme';
 
 export default function Home() {
@@ -34,6 +35,8 @@ export default function Home() {
   const prefs = useProfile((s) => s.prefs);
   const setPrefs = useProfile((s) => s.setPrefs);
   const pv = useProfileView();
+  const flair = useMyFlair();
+  const myTeam = useProfile((s) => s.team);
   const campaign = useProfile((s) => s.campaign);
   const chapters = progress(campaign);
   const current = chapters.find((c) => !c.done) ?? null;
@@ -69,7 +72,10 @@ export default function Home() {
         <View style={styles.playerRow}>
           <LevelBadge level={pv.level} size={76} progress={pv.need > 0 ? pv.into / pv.need : 1} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.fieldLabel}>TINKERER CALLSIGN</Text>
+            <View style={styles.flairRow}>
+              {flair.banner ? <CrewBanner color={myTeam === 'tide' ? T.tide : T.ember} size={14} /> : null}
+              <Text style={styles.fieldLabel}>TINKERER CALLSIGN</Text>
+            </View>
             <TextInput
               value={name}
               onChangeText={setName}
@@ -80,6 +86,7 @@ export default function Home() {
               autoCorrect={false}
               accessibilityLabel="Your nickname"
             />
+            {flair.title ? <TitleLine title={flair.title} /> : null}
             <ProgressBar
               value={pv.need > 0 ? pv.into : 1}
               max={pv.need > 0 ? pv.need : 1}
@@ -226,6 +233,7 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 0 },
   },
   playerRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.lg },
+  flairRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   fieldLabel: { fontFamily: FONT.displayMed, fontSize: 10, letterSpacing: 2.5, color: T.edge },
   input: {
     color: T.text,

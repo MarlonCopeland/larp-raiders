@@ -31,6 +31,9 @@ export type TagView = {
   canRevive: boolean;
   /** PvP is on and they're an enemy: tapping them fires at them. */
   shootable: boolean;
+  /** Campaign cosmetics (§10), when known for this player: Ch3 crew banner and Ch5 title. */
+  banner?: boolean;
+  title?: string;
 };
 
 const ENEMY = '#FF4D5E';
@@ -65,13 +68,17 @@ export const HoloTag = memo(
           <ViroBox position={[0, 0.285, -0.005]} width={1.25} height={0.012} length={0.012} materials={[glow(accent)]} />
           <ViroBox position={[-0.625, 0.07, -0.005]} width={0.012} height={0.42} length={0.012} materials={[glow(accent)]} />
           <ViroText
-            text={`${v.teammate ? '▲' : '◆'} ${v.name}`}
+            text={`${v.banner ? '⚑ ' : ''}${v.teammate ? '▲' : '◆'} ${v.name}`}
             position={[0, 0.17, 0]}
             width={2.4}
             height={0.3}
             scale={[0.5, 0.5, 0.5]}
             style={{ fontSize: 22, color: v.out ? '#8DA2BD' : v.color, textAlign: 'center', fontWeight: '800' }}
           />
+          {v.banner && !v.out && <ViroBox position={[0, 0.3, -0.005]} width={1.25} height={0.03} length={0.012} materials={[glow(v.color)]} />}
+          {v.title && !v.out ? (
+            <ViroText text={`✦ ${v.title.toUpperCase()}`} position={[0, 0.36, 0.001]} width={2} height={0.2} scale={[0.25, 0.25, 0.25]} style={{ fontSize: 16, color: '#FFB524', textAlign: 'center', fontWeight: '900' }} />
+          ) : null}
           {!v.teammate && !v.out && (
             <ViroText text="ENEMY" position={[0.48, 0.255, 0.001]} width={0.8} height={0.2} scale={[0.25, 0.25, 0.25]} style={{ fontSize: 16, color: ENEMY, textAlign: 'center', fontWeight: '900' }} />
           )}
@@ -103,5 +110,7 @@ export const HoloTag = memo(
     a.v.canRevive === b.v.canRevive &&
     a.v.buffs.join() === b.v.buffs.join() &&
     a.v.color === b.v.color &&
-    a.v.shootable === b.v.shootable,
+    a.v.shootable === b.v.shootable &&
+    a.v.banner === b.v.banner &&
+    a.v.title === b.v.title,
 );

@@ -297,6 +297,8 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       const level = Number.isFinite(intent.level) ? Math.max(1, Math.min(30, Math.round(intent.level!))) : 1;
       const loadout = { ...intent.loadout, perks: sanitizePerks(intent.loadout.perks) };
       s.players[playerId] = newPlayer(playerId, intent.name, intent.team, loadout, intent.pos, now, level);
+      const badges = (intent.badges ?? []).filter((b) => b === 'banner' || b === 'signalbearer');
+      if (badges.length) s.players[playerId].badges = [...new Set(badges)];
       emit(s, 'info', `${s.players[playerId].name} joined ${intent.team === 'ember' ? 'Ember' : 'Tide'}`);
       return s;
     }

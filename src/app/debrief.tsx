@@ -25,6 +25,7 @@ import {
   TopBar,
   alpha,
 } from '../ui/kit';
+import { CrewBanner, TitleLine, useMyFlair } from '../ui/hud/Flair';
 import { FONT, SPACE, T } from '../ui/theme';
 
 type Captured = {
@@ -91,6 +92,7 @@ export default function Debrief() {
   }, [banked, cap, clearDebriefFlags]);
 
   const online = useSession((s) => s.online);
+  const flair = useMyFlair();
   const navigation = useNavigation();
   // Android back = Home (and close the room) instead of popping back into the finished raid.
   useEffect(() => {
@@ -193,7 +195,11 @@ export default function Debrief() {
             <View style={styles.mvpRow}>
               <Text style={styles.mvpIcon}>🏆</Text>
               <View style={{ flex: 1 }}>
-                <Text style={styles.mvpName}>{mvp.name}</Text>
+                <View style={styles.nameRow}>
+                  {mvp.playerId === myId && flair.banner ? <CrewBanner color={mvp.team === 'ember' ? T.ember : T.tide} size={20} /> : null}
+                  <Text style={styles.mvpName}>{mvp.name}</Text>
+                </View>
+                {mvp.playerId === myId && flair.title ? <TitleLine title={flair.title} /> : null}
                 <Text style={styles.mvpSub}>
                   {mvp.playerId === myId ? 'That’s you! ' : ''}
                   {TEAM_INFO[mvp.team].emoji} {TEAM_INFO[mvp.team].label}
@@ -230,10 +236,14 @@ export default function Debrief() {
             <View style={styles.rRow}>
               <Text style={styles.rank}>{String(i + 1).padStart(2, '0')}</Text>
               <View style={{ flex: 1 }}>
-                <Text style={styles.rName}>
-                  {r.name}
-                  {r.playerId === myId ? ' (you)' : ''}
-                </Text>
+                <View style={styles.nameRow}>
+                  {r.playerId === myId && flair.banner ? <CrewBanner color={c} size={16} /> : null}
+                  <Text style={styles.rName}>
+                    {r.name}
+                    {r.playerId === myId ? ' (you)' : ''}
+                  </Text>
+                </View>
+                {r.playerId === myId && flair.title ? <TitleLine title={flair.title} size={10} /> : null}
                 <Text style={styles.rSub}>
                   {r.takedowns} bots · {r.extracted ? '🚁 extracted' : '💥 lost backpack'}
                 </Text>
@@ -379,6 +389,7 @@ const styles = StyleSheet.create({
   lvSub: { fontFamily: FONT.uiMed, fontSize: 15, color: T.text, textAlign: 'center', marginTop: 2 },
   chapterKicker: { fontFamily: FONT.displayMed, fontSize: 11, letterSpacing: 3, color: T.amber },
   chapterTitle: { fontFamily: FONT.displayBold, fontSize: 20, color: T.text, marginVertical: 2 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   mvpRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.md },
   mvpIcon: { fontSize: 40 },
   mvpName: { fontFamily: FONT.displayBold, fontSize: 20, color: T.text },

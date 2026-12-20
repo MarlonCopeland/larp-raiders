@@ -54,7 +54,7 @@ import { packHouse, packLayout, unpackHouse, unpackLayout } from '../house/pipel
 import type { HouseMap } from '../house/types';
 import { SupabaseTransport, onlineAvailable } from '../net/supabaseTransport';
 import { LocalTransport, NetMessage, Transport } from '../net/transport';
-import { selectEquippedUids, selectLevel, useProfile } from './profile';
+import { selectEquippedUids, selectLevel, useProfile, selectHasCrewBanner, selectTitle } from './profile';
 
 const TICK_MS = 250;
 const BROADCAST_EVERY = 2; // ticks
@@ -108,6 +108,12 @@ type SessionState = {
   tradeAction(action: TradeAction): Result;
   declineTrade(fromId: string): void;
   closeTrade(): void;
+};
+
+/** My campaign cosmetics, sent with join so other phones can show them. */
+const myBadges = (): string[] => {
+  const p = useProfile.getState();
+  return [...(selectHasCrewBanner(p) ? ['banner'] : []), ...(selectTitle(p) ? ['signalbearer'] : [])];
 };
 
 let transport: Transport | null = null;
@@ -370,7 +376,8 @@ export const useSession = create<SessionState>()((set, get) => {
         : settings;
       let raid = createLobby({ code, hostId: myId, seed: randomSeed(), center, settings: lobbySettings, now: Date.now(), layout });
       const level = selectLevel(useProfile.getState());
-      raid = applyIntent(raid, myId, { type: 'join', name, team, loadout, pos: { x: 0, y: 0 }, level }, Date.now());
+      const badges = myBadges();
+      raid = applyIntent(raid, myId, { type: 'join', name, team, loadout, pos: { x: 0, y: 0 }, level, badges }, Date.now());
       houseMsg = layout ? { t: 'house', house: house ? packHouse(house) : undefined, layout: packLayout(layout) } : null;
       set({ role: 'host', myId, raid, house: layout ? house ?? null : null, online, status: 'joined', clockOffset: 0 });
 
@@ -438,7 +445,8 @@ export const useSession = create<SessionState>()((set, get) => {
             rejected = null;
             sentJoin = true;
             const level = selectLevel(useProfile.getState());
-            t.send({ t: 'intent', from: myId, intent: { type: 'join', name, team, loadout, pos, level } });
+            const badges = myBadges();
+            t.send({ t: 'intent', from: myId, intent: { type: 'join', name, team, loadout, pos, level, badges } });
           } else if (state.players[myId] && get().status !== 'joined') {
             set({ status: 'joined' });
           }

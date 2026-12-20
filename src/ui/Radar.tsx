@@ -3,7 +3,8 @@
  * camps/beacon, chests (within your scan range; Scout perks and Radar Ping extend it),
  * bots (hidden Shades are omitted), the boss, traps (yours vs your crew's), power-ups,
  * hazards, Signal Cores, the Choir Relay, pulsing emergence warnings, and other players
- * in team / crew colors.
+ * in team / crew colors. Standing inside Signal Static (§5.3) scrambles it: blips jitter and
+ * drop out, and a noise overlay with a "SIGNAL STATIC" label covers the scope.
  */
 import { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -46,6 +47,23 @@ const POWER_COLOR: Record<PowerUpKind, string> = {
 };
 const HAZARD_COLOR: Record<HazardKind, string> = { static: '#7FE7FF', rift: T.threat, sinkhole: '#B5651D' };
 
+/** How often the scramble pattern changes (ms). */
+const STATIC_FRAME_MS = 160;
+
+/** Cheap deterministic 0–1 noise from a string key and a frame number. */
+function noise(key: string, frame: number, salt = 0): number {
+  let h = 2166136261 ^ (frame * 374761393) ^ (salt * 668265263);
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  h = Math.imul(h ^ (h >>> 15), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** True while `me` stands inside a Signal Static field. */
+export function inSignalStatic(raid: RaidState, me: Vec2): boolean {
+  return raid.hazards.some((h) => h.kind === 'static' && dist(me, h.pos) <= h.radius);
+}
+
 export function Radar({ raid, me, myId, heading, size, range, headingUp = true, onTapChest, onTapBot, onTapPlayer, now }: Props) {
   const half = size / 2;
   const rot = headingUp ? heading : 0;
@@ -67,11 +85,24 @@ export function Radar({ raid, me, myId, heading, size, range, headingUp = true, 
   const pinging = !!self?.buffs?.some((b) => b.kind === 'ping' && b.until > now);
   const chestRange = Math.max(CHEST_SCAN_RANGE + perks.radarBonus, pinging ? PING_RADIUS : 0);
 
-  const place = (p: Vec2) => {
+  // Signal Static: scramble blips while I'm standing in a static field.
+  const scrambled = inSignalStatic(raid, me);
+  const frame = Math.floor(now / STATIC_FRAME_MS);
+  /** Scrambled: some blips drop out each frame. */
+  const dropped = (key: string) => scrambled && noise(key, frame) < 0.4;
+
+  const place = (p: Vec2, key?: string) => {
     const d = dist(me, p);
     const a = ((bearingDeg(me, p) - rot) * Math.PI) / 180;
     const k = Math.min(d, range * 1.05) / range;
-    return { left: half + Math.sin(a) * k * half, top: half - Math.cos(a) * k * half, clipped: d > range };
+    let left = half + Math.sin(a) * k * half;
+    let top = half - Math.cos(a) * k * half;
+    if (scrambled && key) {
+      const j = half * 0.22;
+      left += (noise(key, frame, 1) - 0.5) * 2 * j;
+      top += (noise(key, frame, 2) - 0.5) * 2 * j;
+    }
+    return { left, top, clipped: d > range };
   };
   /** Unclamped position (for rings that may be partly off-radar). */
   const placeRaw = (p: Vec2) => {
@@ -110,7 +141,8 @@ export function Radar({ raid, me, myId, heading, size, range, headingUp = true, 
     r: number,
     o: { label?: string; onPress?: () => void; ring?: string; square?: boolean; faint?: boolean } = {},
   ) => {
-    const pos = place(p);
+    if (dropped(key)) return null;
+    const pos = place(p, key);
     const content = (
       <View
         style={{
@@ -208,7 +240,8 @@ export function Radar({ raid, me, myId, heading, size, range, headingUp = true, 
 
       {/* Emergence warnings pulse until whatever it is arrives. */}
       {raid.emergences.map((e) => {
-        const pos = place(e.pos);
+        if (dropped(e.id)) return null;
+        const pos = place(e.pos, e.id);
         const r = 9 * scale + 4;
         const color = e.kind === 'cache' ? T.amber : T.threat;
         return (
@@ -258,6 +291,8 @@ export function Radar({ raid, me, myId, heading, size, range, headingUp = true, 
           });
         })}
 
+      {scrambled && <StaticOverlay size={size} frame={frame} />}
+
       {/* Me, always in the middle; arrow points where the phone points. */}
       <View pointerEvents="none" style={[styles.me, { left: half - 9, top: half - 11, transform: [{ rotate: `${headingUp ? 0 : heading}deg` }] }]}>
         <Text style={{ color: '#fff', fontSize: 18, fontWeight: '900' }}>▲</Text>
@@ -269,7 +304,40 @@ export function Radar({ raid, me, myId, heading, size, range, headingUp = true, 
   );
 }
 
+/** Noise bars + a flickering "SIGNAL STATIC" label over the scope. */
+function StaticOverlay({ size, frame }: { size: number; frame: number }) {
+  const bars = Array.from({ length: 9 }, (_, i) => {
+    const y = noise('bar', frame, i) * size;
+    const h = 1 + noise('barH', frame, i) * 4;
+    const x = noise('barX', frame, i) * size * 0.4;
+    const w = size * (0.3 + noise('barW', frame, i) * 0.7);
+    return <View key={i} style={{ position: 'absolute', left: x, top: y, width: w, height: h, backgroundColor: '#7FE7FF', opacity: 0.15 + noise('barO', frame, i) * 0.35 }} />;
+  });
+  const flicker = noise('label', frame) > 0.15;
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.static]}>
+      {bars}
+      <View style={styles.staticLabelWrap}>
+        <Text style={[styles.staticLabel, { fontSize: Math.max(9, size / 14), opacity: flicker ? 1 : 0.35 }]}>SIGNAL STATIC</Text>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  static: { backgroundColor: 'rgba(127,231,255,0.08)' },
+  staticLabelWrap: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingTop: '38%' },
+  staticLabel: {
+    fontFamily: FONT.displayBold,
+    letterSpacing: 2,
+    color: '#7FE7FF',
+    backgroundColor: 'rgba(6,10,18,0.75)',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    textShadowColor: '#7FE7FF',
+    textShadowRadius: 6,
+    textShadowOffset: { width: 0, height: 0 },
+  },
   wrap: { backgroundColor: 'rgba(6,10,18,0.86)', borderWidth: 2, borderColor: T.edge + '88', overflow: 'hidden' },
   ring: { position: 'absolute', borderWidth: 1, borderColor: T.edge + '33' },
   me: { position: 'absolute', width: 18, alignItems: 'center' },

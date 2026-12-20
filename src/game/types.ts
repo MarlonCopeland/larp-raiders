@@ -86,6 +86,8 @@ export type PlayerState = {
   stowed: ItemStack[];
   // ---- v2 ----
   level: number;
+  /** Campaign cosmetics shown to others: 'banner' (Ch3), 'signalbearer' (Ch5). */
+  badges?: string[];
   perks: Perks;
   buffs: Buff[];
   /** Battle Royale: eliminated (downed and not revived in time). */
@@ -499,7 +501,7 @@ export type RaidState = {
 };
 
 export type Intent =
-  | { type: 'join'; name: string; team: Team; loadout: Loadout; pos: Vec2; level?: number }
+  | { type: 'join'; name: string; team: Team; loadout: Loadout; pos: Vec2; level?: number; badges?: string[] }
   | { type: 'leave' }
   | { type: 'setTeam'; team: Team }
   | { type: 'move'; pos: Vec2; heading: number }

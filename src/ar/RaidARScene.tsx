@@ -275,6 +275,8 @@ function World({
       return {
         id: p.id,
         name: p.name,
+        banner: p.badges?.includes('banner'),
+        title: p.badges?.includes('signalbearer') ? 'Signalbearer' : undefined,
         pos: p.pos,
         hp: p.hp,
         maxHp: PLAYER_MAX_HP,

@@ -1,13 +1,14 @@
 import { router, useNavigation } from 'expo-router';
 import { useEffect } from 'react';
 import { BackHandler, Share, StyleSheet, Text, View } from 'react-native';
-import { BOSS_INTRO, MODE_INFO } from '../game/lore';
+import { BOSS_INTRO, MODE_INFO, STORY_LINES } from '../game/lore';
 import { mapTierFor, threatFor } from '../game/map';
 import { TEAM_INFO, Team } from '../game/types';
 import { useRaidPresence } from '../hooks/useRaidPresence';
 import { useProfile } from '../state/profile';
 import { useSession } from '../state/session';
 import { Badge, Body, Button, ChamferPanel, H2, ModeCard, NarratorLine, Screen, TopBar, alpha } from '../ui/kit';
+import { CrewBanner, TitleLine, useMyFlair } from '../ui/hud/Flair';
 import { FONT, SPACE, T } from '../ui/theme';
 
 const HOW_TO: Record<string, string> = {
@@ -33,6 +34,8 @@ export default function Lobby() {
   const invites = useSession((s) => s.tradeInvites.length);
   // GPS presence for yard raids only (auto-off for House Raids, where the AR room frame is used).
   useRaidPresence();
+  // My campaign cosmetics (other players' unlocks aren't synced, so only mine show).
+  const flair = useMyFlair();
 
   useEffect(() => {
     if (raid?.phase === 'live') router.replace('/raid');
@@ -80,9 +83,15 @@ export default function Lobby() {
         <View style={[styles.avatar, { borderColor: color }]}>
           <Text style={[styles.avatarText, { color }]}>{p.name.slice(0, 1).toUpperCase() || '?'}</Text>
         </View>
-        <Text style={styles.pName} numberOfLines={1}>
-          {p.name}
-        </Text>
+        <View style={{ flex: 1 }}>
+          <View style={styles.nameRow}>
+            {p.id === myId && flair.banner ? <CrewBanner color={color} size={18} /> : null}
+            <Text style={styles.pName} numberOfLines={1}>
+              {p.name}
+            </Text>
+          </View>
+          {p.id === myId && flair.title ? <TitleLine title={flair.title} color={T.amber} /> : null}
+        </View>
         {p.id === raid.hostId ? <Badge label="HOST" color={T.amber} /> : null}
         {p.id === myId ? <Badge label="YOU" color={color} solid /> : null}
       </View>
@@ -169,6 +178,9 @@ export default function Lobby() {
         })
       )}
 
+      {/* While waiting: CHOIR-7 tells a bit of the story. */}
+      <NarratorLine lines={STORY_LINES} everyMs={8000} />
+
       <H2>How to play</H2>
       <Body dim>{HOW_TO[mode] ?? HOW_TO.extraction}</Body>
     </Screen>
@@ -193,7 +205,8 @@ const styles = StyleSheet.create({
   pRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.sm },
   avatar: { width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontFamily: FONT.displayBold, fontSize: 15 },
-  pName: { flex: 1, fontFamily: FONT.uiBold, fontSize: 18, color: T.text },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  pName: { flexShrink: 1, fontFamily: FONT.uiBold, fontSize: 18, color: T.text },
   empty: { fontFamily: FONT.uiMed, fontSize: 15, color: T.faint, marginVertical: 4 },
   waiting: { fontFamily: FONT.uiBold, fontSize: 17, color: T.dim, textAlign: 'center', marginVertical: SPACE.sm },
 });

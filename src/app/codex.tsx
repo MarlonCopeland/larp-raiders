@@ -1,8 +1,9 @@
-/** Codex: Story (chapters + campaign), Bestiary, Bosses, Modes. */
+/** Codex: Story (chapters + campaign), Bestiary, Bosses, Items, Modes. */
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { completedChapters, progress } from '../game/campaign';
+import { Category, ITEMS, ItemDef, RARITY_INFO, TRAP_INFO, rarityIndex } from '../game/items';
 import { BESTIARY, BOSS_INTRO, CODEX, CodexEntry, MODE_INFO } from '../game/lore';
 import { useProfile } from '../state/profile';
 import {
@@ -24,7 +25,54 @@ import {
 } from '../ui/kit';
 import { FONT, SPACE, T } from '../ui/theme';
 
-type Tab = 'story' | 'bestiary' | 'bosses' | 'modes';
+type Tab = 'story' | 'bestiary' | 'bosses' | 'items' | 'modes';
+
+const ITEM_GROUPS: { cat: Category; label: string }[] = [
+  { cat: 'weapon', label: '🔫 Weapons' },
+  { cat: 'attachment', label: '🔧 Attachments' },
+  { cat: 'shield', label: '🛡️ Shields' },
+  { cat: 'med', label: '🧃 Meds' },
+  { cat: 'gadget', label: '🎆 Gadgets' },
+  { cat: 'trap', label: '🪤 Traps' },
+  { cat: 'material', label: '🔩 Materials' },
+  { cat: 'valuable', label: '🥄 Valuables' },
+  { cat: 'key', label: '🗝️ Keys' },
+];
+
+const pct = (n: number) => `${n > 0 ? '+' : ''}${Math.round(n * 100)}%`;
+
+/** One short stats line per item, from whatever fields its category has. */
+function itemStats(d: ItemDef): string {
+  switch (d.category) {
+    case 'weapon': {
+      const w = d.stats;
+      return [`${d.class}`, `${w.damage} dmg`, `${w.range} m`, `${w.fireRate}/s`, `mag ${w.magSize}`, w.splash ? `splash ${w.splash} m` : '', w.chain ? `chains ×${w.chain}` : '']
+        .filter(Boolean)
+        .join(' · ');
+    }
+    case 'attachment':
+      return `${d.slot} · ` + Object.entries(d.perTier).map(([k, v]) => `${k} ${pct(v ?? 0)}`).join(', ') + ' per tier';
+    case 'shield':
+      return `+${d.shield} shield`;
+    case 'med':
+      return [d.heal ? `+${d.heal} HP` : '', d.shield ? `+${d.shield} shield` : ''].filter(Boolean).join(' · ');
+    case 'gadget':
+      return [d.effect, d.radius ? `${d.radius} m` : ''].filter(Boolean).join(' · ');
+    case 'trap':
+    {
+      const t = TRAP_INFO[d.trap];
+      return [t?.damage ? `${t.damage} dmg` : '', t?.slow ? `${Math.round(t.slow * 100)}% slow` : '', t ? `${t.radius} m` : '', d.noLoot ? 'craft only' : '']
+        .filter(Boolean)
+        .join(' · ');
+    }
+    case 'material':
+      return [`${d.points} pts`, d.bossOnly ? 'boss drop' : ''].filter(Boolean).join(' · ');
+    case 'valuable':
+      return `${d.points} pts`;
+    case 'key':
+      return 'Opens the Relic Vault';
+  }
+}
 
 const FACTION_COLOR: Record<string, string> = { 'Rogue Scrap': T.ember, 'World Eater': T.threat, Herald: '#B04BFF' };
 const BEAST_ICON: Record<string, string> = {
@@ -69,6 +117,7 @@ export default function Codex() {
               { key: 'story', label: 'Story', icon: '📜' },
               { key: 'bestiary', label: 'Bestiary', icon: '👾' },
               { key: 'bosses', label: 'Bosses', icon: '👑' },
+              { key: 'items', label: 'Items', icon: '🎒' },
               { key: 'modes', label: 'Modes', icon: '🎮' },
             ]}
             value={tab}
@@ -177,6 +226,43 @@ export default function Codex() {
         </>
       )}
 
+      {tab === 'items' && (
+        <>
+          <NarratorLine line="Everything a Tinkerer can find, build or carry. Brighter colors are rarer." color={T.amber} />
+          {ITEM_GROUPS.map(({ cat, label }) => {
+            const list = ITEMS.filter((d) => d.category === cat).sort((a, b) => rarityIndex(a.rarity) - rarityIndex(b.rarity));
+            if (!list.length) return null;
+            return (
+              <View key={cat}>
+                <H2 right={<Badge label={`${list.length}`} color={T.dim} />}>{label}</H2>
+                {list.map((d) => {
+                  const r = RARITY_INFO[d.rarity];
+                  return (
+                    <ChamferPanel key={d.id} edge={alpha(r.color, 0.7)} fill={alpha(r.color, 0.06)} cut={10} padding={SPACE.md} style={{ marginVertical: 3 }}>
+                      <View style={styles.beastRow}>
+                        <View style={[styles.itemIcon, { borderColor: alpha(r.color, 0.7), backgroundColor: alpha(r.color, 0.12) }]}>
+                          <Text style={{ fontSize: 24 }}>{d.icon}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <View style={styles.itemHead}>
+                            <Text style={[styles.beastName, { color: r.color, flexShrink: 1 }]} numberOfLines={1}>
+                              {d.name}
+                            </Text>
+                            <Badge label={r.label.toUpperCase()} color={r.color} />
+                          </View>
+                          <Text style={styles.itemStats}>{itemStats(d)}</Text>
+                          <Text style={styles.itemBlurb}>{d.blurb}</Text>
+                        </View>
+                      </View>
+                    </ChamferPanel>
+                  );
+                })}
+              </View>
+            );
+          })}
+        </>
+      )}
+
       {tab === 'modes' && (
         <>
           <NarratorLine line="Every mode is a different way to make noise together." />
@@ -204,6 +290,10 @@ const styles = StyleSheet.create({
   reward: { fontFamily: FONT.uiBold, fontSize: 15, color: T.amber, marginTop: SPACE.sm },
   beastRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.md },
   beastIcon: { width: 54, height: 54, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  itemIcon: { width: 44, height: 44, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  itemHead: { flexDirection: 'row', alignItems: 'center', gap: SPACE.sm, justifyContent: 'space-between' },
+  itemStats: { fontFamily: FONT.uiBold, fontSize: 13, color: T.dim, marginTop: 2 },
+  itemBlurb: { fontSize: 15, lineHeight: 20, color: T.text, marginTop: 2 },
   beastName: { fontFamily: FONT.displayBold, fontSize: 16, color: T.text },
   tip: { fontFamily: FONT.uiBold, fontSize: 15, marginTop: 4 },
   bossName: { fontFamily: FONT.display, fontSize: 18, letterSpacing: 1 },

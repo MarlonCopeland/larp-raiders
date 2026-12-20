@@ -122,6 +122,20 @@ export const MODE_INFO: Record<string, { name: string; tagline: string; icon: st
   heist: { name: 'Signal Heist', tagline: 'Grab Signal Cores and carry them home.', icon: '💠', color: '#3EE08F' },
 };
 
+/** §0 loading / transition story lines, spoken by CHOIR-7 while waiting or as a raid starts. */
+export const STORY_LINES: readonly string[] = [
+  'Long ago, this world went quiet. The silence turned into a message: the Dead Signal.',
+  'The Dead Signal says "nobody is home." The World Eaters are listening for it.',
+  'World Eaters swallow quiet worlds. So let\'s be loud, Tinkerers!',
+  'Every raid you finish together adds a little noise to the silence.',
+  'Tinkerers build, trade and team up. That is how the New Signal gets made.',
+  'Burrowers dig, Shades hide, Wallcrawlers climb. Keep your eyes open out there.',
+  'I am CHOIR-7. My Choir sang to the stars once. Help me sing again!',
+  'Laughter is louder than silence. Friendship is the loudest of all.',
+  'Traps, gadgets and good ideas: the World Eaters hate clever Tinkerers.',
+  'Forge the New Signal, and the World Eaters will turn back to the dark.',
+];
+
 export function pick<T>(list: readonly T[], seed = Date.now()): T {
   return list[Math.abs(seed) % list.length];
 }

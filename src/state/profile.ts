@@ -194,6 +194,11 @@ export const selectCraftContext = (s: ProgressSlice) => ({
   unlocks: campaignUnlocks(s.campaign),
 });
 
+/** Campaign cosmetics (§10): Ch3 crew banner, Ch5 "Signalbearer" title. */
+export const selectHasCrewBanner = (s: Pick<ProfileState, 'campaign'>) => campaignUnlocks(s.campaign).includes('cosmetic:crew_banner');
+export const selectTitle = (s: Pick<ProfileState, 'campaign'>): string | null =>
+  campaignUnlocks(s.campaign).includes('title:signalbearer') ? 'Signalbearer' : null;
+
 /** XP gain → new xp, Scrip from level-ups, and the levels reached. */
 function gainXp(xp: number, scrip: number, amount: number) {
   const next = xp + Math.max(0, Math.round(amount));
@@ -402,7 +407,7 @@ export const useProfile = create<ProfileState>()(
         const s = get();
         const day = dateKey();
         const counts = s.dailyDealsBought.day === day ? s.dailyDealsBought.counts : {};
-        const out = shopBuy({ stash: s.stash, scrip: s.scrip }, offerId, qty, { level: selectLevel(s), day, bought: counts });
+        const out = shopBuy({ stash: s.stash, scrip: s.scrip }, offerId, qty, { level: selectLevel(s), day, bought: counts, unlocks: campaignUnlocks(s.campaign) });
         if ('error' in out) return { ok: false, error: out.error };
         const tracked = out.offer.limit !== undefined;
         set({
