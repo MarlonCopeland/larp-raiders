@@ -151,7 +151,7 @@ export function TradePanel({ session, myId, onAction, myName = 'You', partnerNam
         icon="➕"
         kind="secondary"
         small
-        disabled={(mine?.items.length ?? 0) >= MAX_TRADE_ITEMS}
+        disabled={(mine?.items.length ?? 0) >= MAX_TRADE_ITEMS || iConfirmed}
         onPress={() => setPicking(true)}
         sound={false}
       />
@@ -160,6 +160,7 @@ export function TradePanel({ session, myId, onAction, myName = 'You', partnerNam
           label={iLocked ? 'Unlock' : 'Lock offer'}
           icon={iLocked ? '🔓' : '🔒'}
           kind={iLocked ? 'secondary' : 'primary'}
+          disabled={iConfirmed}
           onPress={() => act({ type: iLocked ? 'unlock' : 'lock' })}
           style={{ flex: 1 }}
           sound={false}
@@ -192,9 +193,11 @@ export function TradePanel({ session, myId, onAction, myName = 'You', partnerNam
             ))
           : null}
         <View style={{ flex: 1 }} />
-        <HoloButton label="Cancel" kind="danger" small onPress={() => act({ type: 'cancel' }, 'ui_back')} sound={false} />
+        <HoloButton label="Cancel" kind="danger" small disabled={iConfirmed} onPress={() => act({ type: 'cancel' }, 'ui_back')} sound={false} />
       </View>
-      <Text style={styles.help}>Both lock → both confirm. Changing anything unlocks both sides.</Text>
+      <Text style={styles.help}>
+        {iConfirmed ? 'You confirmed: your offer is final. Waiting for your partner…' : 'Both lock → both confirm. Changing anything unlocks both sides.'}
+      </Text>
 
       <Sheet visible={picking} onClose={() => setPicking(false)} title="ADD TO OFFER" subtitle="Equipped gear and attachments on guns can’t be traded." icon="📦">
         {tradeable.length === 0 ? <Text style={styles.endSub}>Nothing tradeable in your stash.</Text> : null}
