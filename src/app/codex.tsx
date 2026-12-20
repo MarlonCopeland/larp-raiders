@@ -1,10 +1,12 @@
 /** Codex: Story (chapters + campaign), Bestiary, Bosses, Modes. */
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { completedChapters, progress } from '../game/campaign';
 import { BESTIARY, BOSS_INTRO, CODEX, CodexEntry, MODE_INFO } from '../game/lore';
 import { useProfile } from '../state/profile';
 import {
+  Button,
   Badge,
   ChamferPanel,
   H2,
@@ -79,6 +81,7 @@ export default function Codex() {
       {tab === 'story' && (
         <>
           <NarratorLine line="These are the records of the Quiet. Read them, Tinkerer. Then help us end it." color={T.xp} />
+          <Button label="Replay the transmission" kind="secondary" icon="📡" small onPress={() => router.push({ pathname: '/intro', params: { next: '/codex' } })} sound="ui_open" />
           {CODEX.map((e) => {
             const lock = lockText(e);
             return (

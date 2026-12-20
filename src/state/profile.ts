@@ -63,6 +63,8 @@ type ProfileState = {
   practiceMode: boolean;
   practicePos: LatLon | null;
   seenSafety: boolean;
+  /** Watched the opening story transmission. */
+  seenIntro: boolean;
   prefs: Settings;
   // --- v2 progression ---
   /** Lifetime Signal (XP). Level comes from levelForXp(xp). */
@@ -110,6 +112,7 @@ type ProfileState = {
   setPracticeMode(on: boolean): void;
   setPracticePos(pos: LatLon | null): void;
   markSafetySeen(): void;
+  markIntroSeen(): void;
   equip(uid: string): void;
   unequip(uid: string): void;
   attach(weaponUid: string, attachmentUid: string): void;
@@ -147,6 +150,7 @@ const initial = () => {
     practiceMode: false,
     practicePos: null,
     seenSafety: false,
+    seenIntro: false,
     prefs: DEFAULT_PREFS,
     ...progressionDefaults(),
   };
@@ -218,6 +222,7 @@ export const useProfile = create<ProfileState>()(
       setPracticeMode: (practiceMode) => set({ practiceMode }),
       setPracticePos: (practicePos) => set({ practicePos }),
       markSafetySeen: () => set({ seenSafety: true }),
+      markIntroSeen: () => set({ seenIntro: true }),
 
       equip: (itemUid) => {
         const { stash, equipped } = get();

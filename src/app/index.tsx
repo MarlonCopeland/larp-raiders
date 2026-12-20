@@ -40,8 +40,10 @@ export default function Home() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const hasName = !!name.trim();
 
+  const seenIntro = useProfile((s) => s.seenIntro);
   const play = () => {
-    if (!seenSafety) router.push({ pathname: '/safety', params: { next: '/play' } });
+    if (!seenIntro) router.push({ pathname: '/intro', params: { next: seenSafety ? '/play' : '/safety' } });
+    else if (!seenSafety) router.push({ pathname: '/safety', params: { next: '/play' } });
     else router.push('/play');
   };
 

@@ -13,6 +13,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: T.bg }, animation: 'fade' }}>
         <Stack.Screen name="raid" options={{ gestureEnabled: false }} />
         <Stack.Screen name="debrief" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="intro" options={{ gestureEnabled: false, animation: "fade" }} />
       </Stack>
     </SafeAreaProvider>
   );
