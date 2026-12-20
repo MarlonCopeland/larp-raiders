@@ -34,7 +34,7 @@ import { ExternalLayout } from './layout';
 import { CHEST_INFO, SCRAP_LABEL, bonusMaterial } from './loot';
 import { JOIN_SLACK, generateMap, pickBotKind } from './map';
 import { MODES, PVP_WEAPON_MULT, modeOf } from './modes';
-import { NO_PERKS } from './perks';
+import { NO_PERKS, Perks } from './perks';
 import { autoPickup, pickUp, tickPowerUps } from './powerups';
 import { XP, xpForRaid } from './progression';
 import { createRng } from './rng';
@@ -291,7 +291,10 @@ export function applyIntent(prev: RaidState, playerId: string, intent: Intent, n
       if (s.phase !== 'lobby') return prev;
       if (Math.hypot(intent.pos.x, intent.pos.y) > s.settings.radius + JOIN_SLACK) return prev;
       if (!me && Object.keys(s.players).length >= 8) return prev;
-      s.players[playerId] = newPlayer(playerId, intent.name, intent.team, intent.loadout, intent.pos, now, intent.level);
+      // Don't trust client-supplied numbers blindly: clamp level and perks to what the skill tree can give.
+      const level = Number.isFinite(intent.level) ? Math.max(1, Math.min(30, Math.round(intent.level!))) : 1;
+      const loadout = { ...intent.loadout, perks: sanitizePerks(intent.loadout.perks) };
+      s.players[playerId] = newPlayer(playerId, intent.name, intent.team, loadout, intent.pos, now, level);
       emit(s, 'info', `${s.players[playerId].name} joined ${intent.team === 'ember' ? 'Ember' : 'Tide'}`);
       return s;
     }
@@ -917,4 +920,32 @@ export function teamScores(s: RaidState): Record<Team, number> {
 
 export function describeLoot(items: { defId: string; tier: number; qty: number }[]): string {
   return items.map((i) => `${i.qty > 1 ? `${i.qty}× ` : ''}${itemLabel(i)}`).join(', ');
+}
+
+/** Clamp a client's perks to the ranges the skill tree can actually produce (3 ranks max per skill). */
+export function sanitizePerks(p: Perks | undefined): Perks {
+  if (!p) return { ...NO_PERKS };
+  const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+  return {
+    damageMult: num(p.damageMult, 1, 1.15, 1),
+    reloadMult: num(p.reloadMult, 0.7, 1, 1),
+    magMult: num(p.magMult, 1, 1.3, 1),
+    bossDamageMult: num(p.bossDamageMult, 1, 1.3, 1),
+    extraShield: num(p.extraShield, 0, 30, 0),
+    lastStand: !!p.lastStand,
+    radarBonus: num(p.radarBonus, 0, 24, 0),
+    backpackBonus: Math.round(num(p.backpackBonus, 0, 6, 0)),
+    medMult: num(p.medMult, 1, 1.6, 1),
+    reviveFaster: num(p.reviveFaster, 0, 3, 0),
+    luckBonus: num(p.luckBonus, 0, 1, 0),
+    extractFaster: num(p.extractFaster, 0, 6, 0),
+    xpMult: num(p.xpMult, 1, 1.3, 1),
+    trapLimit: Math.round(num(p.trapLimit, 2, 5, 2)),
+    trapDamageMult: num(p.trapDamageMult, 1, 1.45, 1),
+    gadgetMult: num(p.gadgetMult, 1, 1.6, 1),
+    craftDiscount: num(p.craftDiscount, 0, 0.3, 0),
+    bonusMaterialChance: num(p.bonusMaterialChance, 0, 0.3, 0),
+    turret: !!p.turret,
+    turretMult: num(p.turretMult, 1, 1.6, 1),
+  };
 }
