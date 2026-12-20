@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { Share, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Share, StyleSheet, Text, View } from 'react-native';
 import { BOSS_INTRO, MODE_INFO } from '../game/lore';
 import { mapTierFor, threatFor } from '../game/map';
 import { TEAM_INFO, Team } from '../game/types';
@@ -36,7 +36,17 @@ export default function Lobby() {
 
   useEffect(() => {
     if (raid?.phase === 'live') router.replace('/raid');
+    else if (raid?.phase === 'ended') router.replace('/debrief');
   }, [raid?.phase]);
+  // Android back leaves properly (closes the room / tells the host) instead of just popping the screen.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      useSession.getState().leave();
+      router.replace('/');
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
 
   if (!raid) {
     return (

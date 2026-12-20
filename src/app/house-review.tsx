@@ -22,6 +22,10 @@ export default function HouseReview() {
   const houses = useHouses((s) => s.houses);
   const draft = useHouseDraft();
 
+  // Leaving the review (Done, back gesture or Android back) drops the working copy, so the
+  // next visit shows the saved list instead of a stale draft.
+  useEffect(() => () => useHouseDraft.getState().clear(), []);
+
   // Load a saved house into the draft when opened by id.
   useEffect(() => {
     if (!id) return;
@@ -174,7 +178,16 @@ function Review({ map }: { map: HouseMap }) {
         </Pressable>
       ))}
 
-      {saved ? <Button label="Forget this house" kind="danger" onPress={forget} style={{ marginTop: 16 }} /> : null}
+      {saved ? (
+        <Button
+          label="Host a raid here"
+          icon="▶️"
+          onPress={() => router.replace({ pathname: '/host', params: { mode: 'extraction', mapKind: 'house', houseId: draft.savedId! } })}
+          style={{ marginTop: 16 }}
+          pulse
+        />
+      ) : null}
+      {saved ? <Button label="Forget this house" kind="danger" onPress={forget} style={{ marginTop: 8 }} /> : null}
       <Button
         label="Done"
         kind="ghost"

@@ -19,12 +19,12 @@ type LiveState = {
   set(p: Partial<Omit<LiveState, 'set'>>): void;
 };
 
+const LIVE_DEFAULTS = { myEnu: null, heading: 0, accuracy: null, aimedBotId: null, aim: null, aimAt: 0 } as const;
+
 export const useLive = create<LiveState>()((set) => ({
-  myEnu: null,
-  heading: 0,
-  accuracy: null,
-  aimedBotId: null,
-  aim: null,
-  aimAt: 0,
+  ...LIVE_DEFAULTS,
   set: (p) => set(p),
 }));
+
+/** Forget the last raid's position and aim (called whenever a raid starts or ends). */
+export const resetLive = () => useLive.getState().set({ ...LIVE_DEFAULTS });

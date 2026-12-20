@@ -9,7 +9,7 @@
 import { ViroARSceneNavigator } from '@reactvision/react-viro';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, BackHandler, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HEADING_ALIGNED, RaidARScene } from '../ar/RaidARScene';
 import { fireWeapon, reloadWeapon, useFxDirector } from '../fx/director';
@@ -153,7 +153,21 @@ export default function RaidScreen() {
     [],
   );
 
+  // Android back: close the backpack, or ask to leave — never silently pop out of a running raid.
+  const backRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      backRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+
   if (!raid || !me) {
+    backRef.current = () => {
+      leave();
+      router.replace('/');
+    };
     return (
       <View style={[styles.fill, styles.center]}>
         <Text style={styles.big}>SIGNAL LOST</Text>
@@ -181,7 +195,7 @@ export default function RaidScreen() {
   const aim: FireTarget | null =
     aimFresh && (aimFresh.targetKind !== 'player' || pvp)
       ? aimFresh
-      : mode === 'ar' && aimedBotId
+      : mode === 'ar' && aimedBotId && Date.now() - aimAt < AIM_FRESH_MS
         ? { targetId: aimedBotId, targetKind: 'bot', weakPoint: false }
         : null;
   const aimAtPos = aim ? aimPos(raid, aim) : undefined;
@@ -192,11 +206,11 @@ export default function RaidScreen() {
   // Hold FIRE for automatic fire; fireWeapon enforces the weapon's fire rate.
   function currentTarget(): FireTarget | undefined {
     const r = useSession.getState().raid;
-    const live = useLive.getState() as ReturnType<typeof useLive.getState> & { aim?: FireTarget | null; aimAt?: number };
+    const live = useLive.getState();
     if (mode !== 'ar') return undefined;
     const a = live.aim && Date.now() - (live.aimAt ?? 0) < AIM_FRESH_MS ? live.aim : null;
     if (a && (a.targetKind !== 'player' || r?.settings.pvp)) return a;
-    return live.aimedBotId ? { targetId: live.aimedBotId, targetKind: 'bot', weakPoint: false } : undefined;
+    return live.aimedBotId && Date.now() - (live.aimAt ?? 0) < AIM_FRESH_MS ? { targetId: live.aimedBotId, targetKind: 'bot', weakPoint: false } : undefined;
   }
   function startFiring() {
     stopFiring();
@@ -212,6 +226,7 @@ export default function RaidScreen() {
     stopFiring();
     setPackOpen(true);
   };
+  backRef.current = () => (packOpen ? setPackOpen(false) : confirmLeave());
   const confirmLeave = () =>
     Alert.alert('Leave raid?', 'Your backpack loot will be lost.', [
       { text: 'Stay', style: 'cancel' },

@@ -59,7 +59,7 @@ export default function Play() {
   };
   // Joiners in a house line up on the Home Base card first.
   const join = () =>
-    mapKind === 'house' ? router.push({ pathname: '/house-align', params: { next: '/join' } }) : router.push({ pathname: '/join', params: { mode, mapKind } });
+    mapKind === 'house' ? router.push({ pathname: '/house-align', params: { next: `/join?mode=${mode}&mapKind=house` } }) : router.push({ pathname: '/join', params: { mode, mapKind } });
 
   return (
     <Screen

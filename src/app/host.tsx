@@ -58,7 +58,8 @@ export default function Host() {
   const [settings, setSettings] = useState<RaidSettings>(() => ({
     ...DEFAULT_SETTINGS,
     mode,
-    mapKind,
+    // A house that was deleted falls back to a yard raid rather than a "house" with no map.
+    mapKind: mapKind === 'house' && !house ? 'yard' : mapKind,
     // Last Signal is PvP by design (gentle damage); Boss Hunt starts on the first herald.
     pvp: mode === 'royale' ? true : DEFAULT_SETTINGS.pvp,
     ffa: mode === 'royale' ? false : undefined,

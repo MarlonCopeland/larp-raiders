@@ -43,8 +43,8 @@ export default function Join() {
             label={status === 'connecting' ? 'Tuning in…' : 'Join raid'}
             icon="📡"
             onPress={join}
-            disabled={code.length !== 4 || !loc.latlon || status === 'connecting'}
-            pulse={code.length === 4 && !!loc.latlon}
+            disabled={code.length !== 4 || (!loc.latlon && params.mapKind !== 'house') || status === 'connecting'}
+            pulse={code.length === 4 && (!!loc.latlon || params.mapKind === 'house')}
             sound="ui_open"
           />
         </>

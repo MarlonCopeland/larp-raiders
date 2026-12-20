@@ -45,10 +45,11 @@ export default function Trade() {
   const raid = useSession((s) => s.raid);
   const online = useSession((s) => s.online);
   const crewmates = raid ? Object.values(raid.players).filter((p) => p.id !== myId) : [];
-  const inLobby = !!raid && online && raid.phase === 'lobby' && crewmates.length > 0;
+  const inLobby = !!raid && online && (raid.phase === 'lobby' || raid.phase === 'ended') && crewmates.length > 0;
   const liveTrade = useSession((s) => net(s).trade ?? null);
   const invites = useSession((s) => net(s).tradeInvites);
   const tradeError = useSession((s) => net(s).tradeError ?? null);
+  const tradeResult = useSession((s) => s.tradeResult);
   const openTrade = useSession((s) => net(s).openTrade);
   const tradeAction = useSession((s) => net(s).tradeAction);
   const closeTrade = useSession((s) => net(s).closeTrade);
@@ -88,7 +89,7 @@ export default function Trade() {
             onAction={tradeAction}
             myName={name || 'You'}
             partnerName={nameOf(liveTrade.a === myId ? liveTrade.b : liveTrade.a)}
-            error={tradeError}
+            error={tradeError ?? (tradeResult && tradeResult.id === liveTrade.id && !tradeResult.ok ? `Trade failed on this phone: ${tradeResult.error}` : null)}
           />
           {liveTrade.status !== 'open' ? <Button label="Close trade" kind="secondary" onPress={() => closeTrade?.()} sound="ui_back" /> : null}
         </>

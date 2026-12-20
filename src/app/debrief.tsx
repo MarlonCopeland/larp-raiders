@@ -1,7 +1,7 @@
 /** Debrief: result banner, animated Signal (XP) gain with level-up burst, transmitted loot, crew scores. */
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { Animated, BackHandler, Easing, StyleSheet, Text, View } from 'react-native';
 import { playSound } from '../fx/sound';
 import { CHAPTERS } from '../game/campaign';
 import { BOSS_INTRO, CHOIR_LINES, MODE_INFO, pick } from '../game/lore';
@@ -90,6 +90,17 @@ export default function Debrief() {
     clearDebriefFlags();
   }, [banked, cap, clearDebriefFlags]);
 
+  const online = useSession((s) => s.online);
+  // Android back = Home (and close the room) instead of popping back into the finished raid.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      useSession.getState().leave();
+      router.replace('/');
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+
   if (!raid) {
     return (
       <Screen>
@@ -121,8 +132,9 @@ export default function Debrief() {
   };
   const again = () => {
     leave();
-    router.replace('/play');
+    router.dismissTo('/play');
   };
+  const others = Object.keys(raid.players).filter((id) => id !== myId).length;
 
   return (
     <Screen
@@ -132,6 +144,11 @@ export default function Debrief() {
           <Button label="Home" kind="secondary" icon="🏠" onPress={home} style={{ flex: 1 }} sound="ui_back" />
           <Button label="Play again" icon="▶️" onPress={again} style={{ flex: 1.4 }} pulse sound="ui_open" />
         </View>
+      }
+      header={
+        online && others > 0 ? (
+          <Button label="Trade Post" kind="secondary" icon="🤝" onPress={() => router.push('/trade')} sound="ui_open" />
+        ) : undefined
       }
     >
       <Banner text={bannerText} sub={bannerSub} color={bannerColor} kicker={`${MODE_INFO[mode]?.name ?? 'Signal Run'} · ${raid.mapName}`} />

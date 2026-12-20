@@ -1,3 +1,5 @@
+import { resetLive } from './live';
+import { addItems } from '../game/inventory';
 /**
  * The live game session. The host device owns the RaidState and runs the simulation;
  * clients send intents and mirror the host's snapshots. Solo play is just a host
@@ -116,6 +118,9 @@ let houseMsg: NetMessage | null = null;
 /** Client: layout received from the host, merged into every snapshot. */
 let clientLayout: ExternalLayout | null = null;
 let lastHouseAsk = 0;
+/** Client: when the last snapshot arrived (host watchdog). */
+let lastSnapshotAt = 0;
+const HOST_SILENCE_MS = 12_000;
 /** Trade sessions partners opened with me that I haven't accepted yet (by partner id). */
 const pendingTrades = new Map<string, TradeSession>();
 /** Trade ids already applied to my profile (never apply twice). */
@@ -124,6 +129,7 @@ const appliedTrades = new Set<string>();
 let lastMine: { id: string; rev: number; action: TradeAction } | null = null;
 
 function stopNet() {
+  resetLive();
   if (loop) clearInterval(loop);
   loop = null;
   unsubscribe?.();
@@ -181,6 +187,17 @@ export const useSession = create<SessionState>()((set, get) => {
       if (next !== raid) set({ raid: next });
       if (++n % BROADCAST_EVERY === 0) broadcast();
     }, TICK_MS);
+  };
+
+  /**
+   * Client lost the host (it closed the room, or went silent). After the raid ended, keep the
+   * final state so the debrief still works; otherwise drop the raid so screens show SIGNAL LOST.
+   */
+  const lostHost = (reason: string) => {
+    const raid = get().raid;
+    stopNet();
+    if (useProfile.getState().tradeEscrow) useProfile.getState().releaseEscrow();
+    set({ status: 'error', error: reason, raid: raid?.phase === 'ended' ? raid : null, online: false, trade: null, tradeInvites: [] });
   };
 
   // ---- Trade Post ----
@@ -355,6 +372,7 @@ export const useSession = create<SessionState>()((set, get) => {
           return;
         }
         if (msg.t === 'snapshot') {
+          lastSnapshotAt = Date.now();
           const state = clientLayout && !msg.state.layout ? { ...msg.state, layout: clientLayout } : msg.state;
           set({ raid: state, clockOffset: Date.now() - msg.state.clock });
           const isHouse = state.settings.mapKind === 'house';
@@ -367,7 +385,8 @@ export const useSession = create<SessionState>()((set, get) => {
             const here = myPos();
             let pos: Vec2;
             if (isHouse) {
-              if (here && isLatLon(here) && haversine(state.center, here) > HOUSE_JOIN_RANGE_M) {
+              const hostHadFix = state.center.lat !== 0 || state.center.lon !== 0;
+              if (hostHadFix && here && isLatLon(here) && haversine(state.center, here) > HOUSE_JOIN_RANGE_M) {
                 rejected = `You need to be at the host's house (within ${HOUSE_JOIN_RANGE_M} m).`;
                 return;
               }
@@ -384,8 +403,13 @@ export const useSession = create<SessionState>()((set, get) => {
             set({ status: 'joined' });
           }
         }
-        if (msg.t === 'closed') set({ status: 'error', error: msg.reason });
+        if (msg.t === 'closed') lostHost(msg.reason);
       });
+      // Watchdog: the host broadcasts every 500 ms, so a long silence means it's gone.
+      lastSnapshotAt = Date.now();
+      loop = setInterval(() => {
+        if (get().raid && Date.now() - lastSnapshotAt > HOST_SILENCE_MS) lostHost('Lost the host’s signal.');
+      }, 2000);
       t.send({ t: 'hello', from: myId });
 
       // Give the host a few seconds to answer and accept us.
@@ -458,9 +482,13 @@ export const useSession = create<SessionState>()((set, get) => {
         return { ok: false, error };
       };
       if (!trade) return fail('No trade is open.');
-      // Editing (or unlocking) returns anything held in escrow before re-checking the offer.
-      if (action.type !== 'confirm' && useProfile.getState().tradeEscrow?.id === trade.id) useProfile.getState().releaseEscrow();
-      const prof = useProfile.getState();
+      // Items held in escrow still count as mine while re-checking an edit.
+      const held = useProfile.getState().tradeEscrow;
+      const heldHere = held?.id === trade.id ? held.offer : null;
+      const prof0 = useProfile.getState();
+      const prof = heldHere
+        ? { ...prof0, stash: addItems(prof0.stash, heldHere.items).list, scrip: prof0.scrip + heldHere.scrip }
+        : prof0;
       const equipped = selectEquippedUids(prof);
       const mine = trade.offers[myId];
       if (!mine) return fail('Not part of this trade.');
@@ -470,14 +498,16 @@ export const useSession = create<SessionState>()((set, get) => {
         check = validateOffer(prof.stash, prof.scrip, { ...mine, items }, equipped);
       } else if (action.type === 'setScrip') {
         check = validateOffer(prof.stash, prof.scrip, { ...mine, scrip: action.scrip }, equipped);
-      } else if (action.type === 'lock') {
+      } else if (action.type === 'lock' && !heldHere) {
         check = validateOffer(prof.stash, prof.scrip, mine, equipped);
-      } else if (action.type === 'confirm' && prof.tradeEscrow?.id !== trade.id) {
+      } else if (action.type === 'confirm' && !heldHere) {
         check = 'Lock your offer first.';
       }
       if (check) return fail(check);
       const out = applyTradeAction(trade, myId, action);
       if (out.error) return fail(out.error);
+      // The edit is valid: give back what was held (syncEscrow re-holds it on the next lock).
+      if (heldHere && action.type !== 'confirm' && action.type !== 'lock') useProfile.getState().releaseEscrow();
       lastMine = { id: out.session.id, rev: out.session.rev, action };
       set({ tradeError: null });
       adoptTrade(out.session);
