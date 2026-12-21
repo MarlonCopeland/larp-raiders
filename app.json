@@ -21,7 +21,7 @@
         ],
         "NSPhotoLibraryUsageDescription": "Allow $(PRODUCT_NAME) to access your photos",
         "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos",
-        "NSMicrophoneUsageDescription": "Allow $(PRODUCT_NAME) to use your microphone"
+        "NSMicrophoneUsageDescription": "Larp Raiders does not record audio. This permission is only listed because a sound library it uses supports recording."
       }
     },
     "android": {
@@ -76,7 +76,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": false,
+          "microphonePermission": "Larp Raiders does not record audio. This permission is only listed because a sound library it uses supports recording.",
           "recordAudioAndroid": false,
           "enableBackgroundPlayback": false
         }
