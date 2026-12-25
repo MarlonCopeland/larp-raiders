@@ -39,3 +39,12 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Usage rights and contributors
+
+Every added picture, sound, model, font, video or third-party code needs a record in `rights/rights.json` in the same change, with its maker, terms and credit line. People who make something for the game are listed there too.
+
+- Process: `C:/repo/UnjadedResourceLibrary/docs/rights/README.md`. Packs we own and whether they may be used: `packs.md` beside it.
+- After a change: `node C:/repo/UnjadedResourceLibrary/tools/rights/rights.mjs write <game folder>`
+- Before a release: the same tool with `check <game folder> --release`; it must pass.
+- Don't guess a licence: write `unknown` or `unreviewed`.
